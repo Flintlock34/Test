@@ -1,0 +1,19 @@
+{
+  "name": "Anlagen-Doku Wohnanlagen",
+  "short_name": "Anlagen-Doku",
+  "description": "Heizung, Warmwasser, Heizkörperventile, Wohnungsabsperrungen und Schlüssel je Wohnanlage dokumentieren – mit Fotos, offline.",
+  "lang": "de-AT",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0e3a86",
+  "theme_color": "#0e3a86",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

@@ -58,6 +58,13 @@ header p{margin:2px 0 0;opacity:.88;font-size:15px}
 .empty h2{font-size:32px}
 .empty p{margin:0;color:var(--mute);max-width:52ch}
 .legend{color:var(--mute);font-size:13px;margin-top:14px}
+#sy{font-size:13px;opacity:.9;white-space:nowrap}
+.sync{margin-top:34px;padding:14px;border:1.5px solid var(--line);border-left:5px solid var(--blue);border-radius:12px;color:var(--mute);font-size:15px}
+.sync p{margin:0 0 10px}
+.sync b{color:var(--ink)}
+.sync .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.sync input{flex:1 1 220px;font-size:16px;padding:11px 12px;border:1.5px solid var(--line);border-radius:9px;background:var(--bg);color:var(--ink);min-height:48px}
+.sync+.backup{margin-top:12px}
 .backup{margin-top:34px;padding:14px;background:var(--card);border-radius:12px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;color:var(--mute);font-size:14px}
 .backup p{margin:0;flex:1 1 260px}
 .backup input{position:absolute;width:1px;height:1px;opacity:0}
@@ -133,7 +140,7 @@ dialog::backdrop{background:rgb(0 0 0/.75)}
    <path d="M14 60V52h54" fill="none" stroke="#5fe0ec" stroke-width="3.5"/>
   </svg>
   <div class="hd"><h1>Anlagen-Doku</h1><p>Wohnanlagen · Heizung, Warmwasser, Absperrungen, Schlüssel</p></div>
-  <div class="hr"><div id="st">Lade…</div><button id="inst" hidden>App installieren</button></div>
+  <div class="hr"><div id="st">Lade…</div><div id="sy" hidden></div><button id="inst" hidden>App installieren</button></div>
  </div>
 </header>
 
@@ -144,8 +151,9 @@ dialog::backdrop{background:rgb(0 0 0/.75)}
  </div>
  <div id="list"></div>
  <p class="legend" id="leg" hidden>Die fünf Balken: Heizung · Warmwasser · Ventile · Absperrungen · Schlüssel – blau heißt dokumentiert.</p>
+ <div class="sync" id="sync" hidden></div>
  <div class="backup">
-  <p>Alle Daten und Fotos liegen nur auf diesem Gerät. Sicherung regelmäßig speichern – damit lassen sich die Daten auch auf ein anderes Gerät übertragen.</p>
+  <p>Alle Daten und Fotos liegen auf diesem Gerät – mit Geräte-Sync zusätzlich am Server. Eine Sicherung als Datei schadet trotzdem nicht.</p>
   <button class="btn alt" id="exp">Sicherung speichern</button>
   <label class="btn alt" style="display:inline-grid;place-content:center;position:relative">Sicherung laden<input type="file" id="imp" accept="application/json,.json"></label>
  </div>
@@ -166,6 +174,7 @@ dialog::backdrop{background:rgb(0 0 0/.75)}
 <dialog id="cf" aria-label="Bestätigen"><div class="in"><h2 id="cft"></h2><p id="cfm" style="margin:0"></p><div class="row"><button class="btn alt" id="cfn">Abbrechen</button><button class="btn" id="cfy">Löschen</button></div></div></dialog>
 <div id="toast" role="status"></div>
 
+<script src="config.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

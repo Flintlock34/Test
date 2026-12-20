@@ -1,7 +1,8 @@
-const CACHE = 'anlagen-doku-v1';
+const CACHE = 'anlagen-doku-v2';
 const SHELL = [
   './',
   './index.html',
+  './config.js',
   './app.js',
   './manifest.webmanifest',
   './icons/icon.svg',

@@ -3,46 +3,195 @@ const $=i=>document.getElementById(i);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const nid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 
-/* ---- lokaler Speicher (IndexedDB): Anlagen + Fotos ---- */
+/* ---- Sync-Konfiguration (config.js) ---- */
+const CFG=window.SYNC_CONFIG||{};
+const S={on:!!(CFG.url&&CFG.anonKey),url:String(CFG.url||'').replace(/\/+$/,''),key:CFG.anonKey,sess:null,member:null,busy:false,again:false,last:0,err:'',step:'mail',mail:''};
+
+/* ---- lokaler Speicher (IndexedDB): Anlagen, Fotos, Warteschlange ---- */
 let idbP=null;
 const idb=()=>idbP||(idbP=new Promise((res,rej)=>{
- const r=indexedDB.open('anlagen-doku',1);
- r.onupgradeneeded=()=>{const d=r.result;d.createObjectStore('objekte',{keyPath:'id'});d.createObjectStore('fotos')};
+ const r=indexedDB.open('anlagen-doku',2);
+ r.onupgradeneeded=()=>{const d=r.result,has=n=>d.objectStoreNames.contains(n);
+  if(!has('objekte'))d.createObjectStore('objekte',{keyPath:'id'});
+  if(!has('fotos'))d.createObjectStore('fotos');
+  if(!has('outbox'))d.createObjectStore('outbox',{autoIncrement:true});
+  if(!has('meta'))d.createObjectStore('meta')};
  r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);
 }));
-function tx(store,mode,fn){
+function tx(stores,mode,fn){
  return idb().then(d=>new Promise((res,rej)=>{
-  const t=d.transaction(store,mode),r=fn(t.objectStore(store));let out;
-  if(r&&'onsuccess' in r)r.onsuccess=()=>{out=r.result};
-  t.oncomplete=()=>res(out);t.onerror=t.onabort=()=>rej(t.error||new Error('Speicherfehler'));
+  const t=d.transaction(stores,mode),r=fn(t);
+  t.oncomplete=()=>{try{res(typeof r==='function'?r():r instanceof IDBRequest?r.result:undefined)}catch(e){rej(e)}};
+  t.onerror=t.onabort=()=>rej(t.error||new Error('Speicherfehler'));
  }));
 }
+const os=(t,n)=>t.objectStore(n);
+const getMeta=k=>tx('meta','readonly',t=>os(t,'meta').get(k));
+const setMeta=(k,v)=>tx('meta','readwrite',t=>{v==null?os(t,'meta').delete(k):os(t,'meta').put(v,k)});
+const queue=(t,op)=>{if(S.on)os(t,'outbox').add(op)};
 const listeners=new Set();
 async function emit(){
- const all=await tx('objekte','readonly',s=>s.getAll());
+ const all=await tx('objekte','readonly',t=>os(t,'objekte').getAll());
  const snap={docs:(all||[]).map(x=>({id:x.id,data:()=>x}))};
  listeners.forEach(fn=>fn(snap));
 }
+const changed=()=>{Sync.soon();return emit()};
 const localDB={
  doc(path){const id=path.split('/')[1];return{
-  set:o=>tx('objekte','readwrite',s=>s.put({...o,id})).then(emit),
-  update:patch=>tx('objekte','readwrite',s=>{const g=s.get(id);g.onsuccess=()=>{if(g.result)s.put(Object.assign(g.result,patch,{id}))};}).then(emit),
-  delete:()=>tx('objekte','readwrite',s=>s.delete(id)).then(emit)
+  set:o=>tx(['objekte','outbox'],'readwrite',t=>{const x={...o,id};os(t,'objekte').put(x);queue(t,{t:'patch',id,patch:x})}).then(changed),
+  update:patch=>tx(['objekte','outbox'],'readwrite',t=>{const s=os(t,'objekte'),g=s.get(id);g.onsuccess=()=>{if(g.result)s.put(Object.assign(g.result,patch,{id}))};queue(t,{t:'patch',id,patch})}).then(changed),
+  delete:()=>tx(['objekte','outbox'],'readwrite',t=>{os(t,'objekte').delete(id);queue(t,{t:'del',id})}).then(changed)
  }},
  collection(){return{onSnapshot(fn,err){listeners.add(fn);emit().catch(e=>err&&err(e));return()=>listeners.delete(fn)}}}
 };
 const urls=new Map();
 const localAssets={
- async upload(blob){const id=nid();await tx('fotos','readwrite',s=>s.put(blob,id));return{id}},
- put:(id,blob)=>tx('fotos','readwrite',s=>s.put(blob,id)),
- get:id=>tx('fotos','readonly',s=>s.get(id)),
- async delete(id){await tx('fotos','readwrite',s=>s.delete(id));const u=urls.get(id);urls.delete(id);if(u)URL.revokeObjectURL(await u)}
+ async upload(blob){const id=nid();await tx(['fotos','outbox'],'readwrite',t=>{os(t,'fotos').put(blob,id);queue(t,{t:'up',id})});Sync.soon();return{id}},
+ put:(id,blob)=>tx('fotos','readwrite',t=>{os(t,'fotos').put(blob,id)}),
+ get:id=>tx('fotos','readonly',t=>os(t,'fotos').get(id)),
+ async delete(id){
+  await tx(['fotos','outbox'],'readwrite',t=>{os(t,'fotos').delete(id);queue(t,{t:'rm',id})});Sync.soon();
+  const u=urls.get(id);urls.delete(id);if(u){const x=await u;if(x)URL.revokeObjectURL(x)}
+ }
 };
 function blobUrl(id){
- if(!urls.has(id))urls.set(id,localAssets.get(id).then(b=>b?URL.createObjectURL(b):'').catch(()=>''));
+ if(!urls.has(id)){
+  const p=(async()=>{let b=await localAssets.get(id);if(!b)b=await fetchFoto(id);return b?URL.createObjectURL(b):''})().catch(()=>'');
+  urls.set(id,p);p.then(u=>{if(!u&&urls.get(id)===p)urls.delete(id)});
+ }
  return urls.get(id);
 }
 function hydrate(root){root.querySelectorAll('img[data-blob]').forEach(async i=>{const u=await blobUrl(i.dataset.blob);if(u)i.src=u})}
+
+/* ---- Sync mit Supabase ---- */
+class HttpErr extends Error{constructor(s,m){super(m);this.status=s}}
+async function api(path,{method='GET',body,headers={},auth=true,raw=false}={}){
+ if(auth)await ensureToken();
+ const h={apikey:S.key,...headers};
+ if(auth)h.Authorization='Bearer '+S.sess.access_token;
+ if(body!==undefined&&!(body instanceof Blob)){h['Content-Type']='application/json';body=JSON.stringify(body)}
+ const r=await fetch(S.url+path,{method,headers:h,body,cache:'no-store'});
+ if(!r.ok){let m='';try{const j=await r.json();m=j.msg||j.message||j.error_description||j.error||''}catch(e){}throw new HttpErr(r.status,m||'Fehler '+r.status)}
+ if(raw)return r;
+ const t=await r.text();return t?JSON.parse(t):null;
+}
+async function saveSess(j){
+ S.sess=j?{access_token:j.access_token,refresh_token:j.refresh_token,expires_at:j.expires_at||Math.floor(Date.now()/1000)+(j.expires_in||3600),email:j.user?.email||S.sess?.email||S.mail}:null;
+ await setMeta('sess',S.sess);
+}
+let refreshing=null;
+function ensureToken(){
+ if(!S.sess)return Promise.reject(new HttpErr(401,'Nicht angemeldet'));
+ if(S.sess.expires_at-60>Date.now()/1000)return Promise.resolve();
+ return refreshing||(refreshing=(async()=>{
+  try{await saveSess(await api('/auth/v1/token?grant_type=refresh_token',{method:'POST',auth:false,body:{refresh_token:S.sess.refresh_token}}))}
+  catch(e){if(e.status>=400&&e.status<500){await saveSess(null);S.member=null;renderSync()}throw e}
+  finally{refreshing=null}
+ })());
+}
+const sendCode=mail=>api('/auth/v1/otp',{method:'POST',auth:false,body:{email:mail,create_user:true}});
+async function verifyCode(mail,code){
+ await saveSess(await api('/auth/v1/verify',{method:'POST',auth:false,body:{type:'email',email:mail,token:code}}));
+ S.member=await api('/rest/v1/rpc/is_member',{method:'POST',body:{}});
+ if(S.member&&!(await getMeta('seeded:'+S.url))){await seed();await setMeta('seeded:'+S.url,true)}
+ renderSync();Sync.now();
+}
+async function logout(){try{await api('/auth/v1/logout',{method:'POST'})}catch(e){}await saveSess(null);S.member=null;S.err='';renderSync()}
+// Beim ersten Login auf einem Gerät: alles, was schon lokal liegt, hochladen
+function seed(){return tx(['objekte','fotos','outbox'],'readwrite',t=>{const ob=os(t,'outbox');
+ os(t,'fotos').getAllKeys().onsuccess=e=>e.target.result.forEach(id=>ob.add({t:'up',id}));
+ os(t,'objekte').getAll().onsuccess=e=>e.target.result.forEach(o=>ob.add({t:'patch',id:o.id,patch:o}));
+})}
+async function sendOp(op){
+ if(op.t==='patch')await api('/rest/v1/rpc/merge_objekt',{method:'POST',body:{p_id:op.id,p_patch:op.patch}});
+ else if(op.t==='del')await api('/rest/v1/rpc/delete_objekt',{method:'POST',body:{p_id:op.id}});
+ else if(op.t==='up'){const b=await localAssets.get(op.id);if(b)await api('/storage/v1/object/fotos/'+encodeURIComponent(op.id),{method:'POST',body:b,headers:{'x-upsert':'true','Content-Type':b.type||'image/jpeg'}})}
+ else if(op.t==='rm')await api('/storage/v1/object/fotos',{method:'DELETE',body:{prefixes:[op.id]}});
+}
+async function push(){
+ for(;;){
+  const batch=await tx('outbox','readonly',t=>{const s=os(t,'outbox'),k=s.getAllKeys(null,20),v=s.getAll(null,20);return()=>k.result.map((key,i)=>({key,op:v.result[i]}))});
+  if(!batch.length)return;
+  for(const {key,op} of batch){await sendOp(op);await tx('outbox','readwrite',t=>{os(t,'outbox').delete(key)})}
+ }
+}
+// Server-Stand übernehmen, eigene noch nicht übertragene Änderungen bleiben obenauf
+function apply(rows){return tx(['objekte','outbox'],'readwrite',t=>{const s=os(t,'objekte');
+ os(t,'outbox').getAll().onsuccess=e=>{const ops=e.target.result;
+  for(const r of rows){
+   const mine=ops.filter(o=>o.id===r.id);
+   if(r.deleted){s.delete(r.id);continue}
+   if(mine.some(o=>o.t==='del'))continue;
+   const x={...(r.data||{}),id:r.id};
+   mine.forEach(o=>{if(o.t==='patch')Object.assign(x,o.patch)});
+   s.put(x);
+  }};
+})}
+async function pull(){
+ const ck='cursor:'+S.url;let c=(await getMeta(ck))||0,neu=false;
+ for(;;){
+  const rows=await api(`/rest/v1/objekte?select=id,data,deleted,seq&seq=gt.${Math.max(0,c-50)}&order=seq.asc&limit=500`);
+  if(rows.length)await apply(rows);
+  const mx=rows.reduce((a,r)=>Math.max(a,+r.seq),c);
+  if(mx>c)neu=true;c=mx;await setMeta(ck,c);
+  if(rows.length<500)break;
+ }
+ if(neu)await emit();
+}
+const miss=new Set(),loading=new Map();
+function fetchFoto(id){
+ if(!S.on||!S.sess||!S.member||!navigator.onLine||miss.has(id))return Promise.resolve(null);
+ if(!loading.has(id))loading.set(id,(async()=>{
+  try{const b=await (await api('/storage/v1/object/authenticated/fotos/'+encodeURIComponent(id),{raw:true})).blob();await localAssets.put(id,b);return b}
+  catch(e){if(e.status===400||e.status===404)miss.add(id);throw e}
+  finally{loading.delete(id)}
+ })());
+ return loading.get(id);
+}
+// Fotos fürs Offline-Arbeiten vorab laden
+async function prefetch(){
+ const have=new Set(await tx('fotos','readonly',t=>os(t,'fotos').getAllKeys()));
+ for(const o of [...docs.values()])for(const id of photoIds(o))if(!have.has(id)&&!miss.has(id)){try{await fetchFoto(id)}catch(e){}}
+}
+const Sync={
+ t:null,
+ soon(){if(!S.on)return;renderSync();clearTimeout(this.t);this.t=setTimeout(()=>this.now(),1500)},
+ async now(){
+  if(!S.on||!S.sess||S.member===false)return;
+  if(S.busy){S.again=true;return}
+  if(!navigator.onLine){renderSync();return}
+  S.busy=true;renderSync();
+  try{
+   if(S.member==null)S.member=await api('/rest/v1/rpc/is_member',{method:'POST',body:{}});
+   if(S.member){await push();await pull();S.last=Date.now();S.err='';prefetch()}
+  }catch(e){console.log('sync',e);if(e.status===403)S.member=false;S.err=e.status===401?'Anmeldung abgelaufen':e.status===403?'Kein Zugriff':e instanceof HttpErr?e.message:'Server nicht erreichbar'}
+  S.busy=false;renderSync();
+  if(S.again){S.again=false;this.now()}
+ }
+};
+async function renderSync(){
+ const box=$('sync'),sy=$('sy');
+ if(!S.on){box.hidden=sy.hidden=true;return}
+ box.hidden=sy.hidden=false;
+ const n=await tx('outbox','readonly',t=>os(t,'outbox').count()).catch(()=>0);
+ let head,html;
+ if(!S.sess){
+  head='Sync: nicht angemeldet';
+  html=S.step==='code'
+   ?`<p>Code an <b>${esc(S.mail)}</b> geschickt. Bitte aus der E-Mail eingeben:</p><div class="row"><input id="sycode" inputmode="numeric" autocomplete="one-time-code" placeholder="Code" maxlength="10" aria-label="Code aus der E-Mail"><button class="btn" data-sy="verify">Anmelden</button><button class="lnk" data-sy="back">Andere E-Mail</button></div>`
+   :`<p><b>Geräte-Sync:</b> Mit der Firmen-E-Mail anmelden, damit alle freigeschalteten Kollegen dieselben Anlagen sehen.</p><div class="row"><input id="symail" type="email" autocomplete="email" placeholder="name@firma.at" value="${esc(S.mail)}" aria-label="E-Mail"><button class="btn" data-sy="send">Code schicken</button></div>`;
+ }else if(S.member===false){
+  head='Sync: kein Zugriff';
+  html=`<p><b>${esc(S.sess.email)}</b> ist für den Sync nicht freigeschaltet. Bitte beim Admin melden.</p><div class="row"><button class="btn alt" data-sy="out">Abmelden</button></div>`;
+ }else{
+  const off=!navigator.onLine;
+  head=off?'Offline':S.busy?'Gleicht ab…':S.err?'Sync-Fehler':n?n+' ausstehend':'Synchronisiert';
+  html=`<p><b>Geräte-Sync</b> · angemeldet als ${esc(S.sess.email)}<br>${off?'Offline – Änderungen werden übertragen, sobald wieder Netz da ist.':S.err?'Fehler: '+esc(S.err):S.last?'Zuletzt abgeglichen um '+new Date(S.last).toLocaleTimeString('de-AT',{hour:'2-digit',minute:'2-digit'}):'Noch nicht abgeglichen'}${n?` · ${n} Änderung${n>1?'en':''} warten`:''}</p><div class="row"><button class="btn alt" data-sy="now"${S.busy||off?' disabled':''}>Jetzt abgleichen</button><button class="lnk" data-sy="out">Abmelden</button></div>`;
+ }
+ sy.textContent=head;
+ if(box.contains(document.activeElement)&&document.activeElement.tagName==='INPUT')return;
+ box.innerHTML=html;
+}
 
 /* ---- Inhalte ---- */
 const ORTE=['Vorraum','Küche','Bad / WC','Abstellraum','Steigschacht','Gang / Stiegenhaus','Keller','Unbekannt'];
@@ -79,6 +228,7 @@ const done=(o,d)=>secDone(o[d.k],d)||stiegen(o).some(s=>secDone(s.x[d.k],d));
 const photoIds=o=>DEF.flatMap(d=>[...((o[d.k]?.p)||[]),...stiegen(o).flatMap(s=>(s.x[d.k]?.p)||[])]).map(p=>p.id);
 const photoCount=o=>photoIds(o).length;
 const vals=(s,d)=>fieldsOf(d).map(f=>{const v=Array.isArray(s?.[f.k])?s[f.k].join(', '):(s?.[f.k]||'');return v?[flabel(d,f),v]:null}).filter(Boolean);
+const shared=()=>S.on&&S.sess&&S.member;
 
 /* ---- Liste ---- */
 function renderList(){
@@ -168,7 +318,10 @@ async function flush(){
  catch(e){console.log('save',e);st('Nicht gespeichert');toast('Speichern fehlgeschlagen – Speicherplatz am Gerät prüfen.');Object.keys(patch).forEach(k=>k!=='u'&&pend.add(k))}
  saving=false;if(pend.size){clearTimeout(tmr);tmr=setTimeout(flush,1500)}
 }
-addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'&&pend.size){clearTimeout(tmr);flush()}});
+addEventListener('visibilitychange',()=>{
+ if(document.visibilityState==='hidden'&&pend.size){clearTimeout(tmr);flush()}
+ if(document.visibilityState==='visible')Sync.now();
+});
 
 /* ---- Stiegen ---- */
 function addStiegen(n){
@@ -281,7 +434,7 @@ V.addEventListener('click',async e=>{
   if((s.p||[]).length||(s.n||'').trim())ask('Abweichung entfernen?','Die Angaben, Anmerkungen und Fotos dieser Stiege zu diesem Punkt werden gelöscht.',go,'Entfernen');else go();return}
  if(b.dataset.ph){openLb(b.dataset.ph,+b.dataset.i);return}
  if(b.id==='cp'){try{await navigator.clipboard.writeText(summary(cur));toast('Zusammenfassung kopiert')}catch(err){toast('Kopieren nicht erlaubt')}return}
- if(b.id==='rm'){const o=cur;ask('Anlage löschen?',`„${o.name||'Ohne Adresse'}“ samt allen Angaben, Stiegen und Fotos wird gelöscht.`,async()=>{
+ if(b.id==='rm'){const o=cur;ask('Anlage löschen?',`„${o.name||'Ohne Adresse'}“ samt allen Angaben, Stiegen und Fotos wird ${shared()?'auf allen Geräten ':''}gelöscht.`,async()=>{
   try{clearTimeout(tmr);pend.clear();await db.doc('objekte/'+o.id).delete();
    await dropPhotos(o);for(const s of stiegen(o))await dropPhotos(s.x);
    docs.delete(o.id);location.hash='';toast('Anlage gelöscht')}catch(err){toast('Löschen fehlgeschlagen')}});}
@@ -297,6 +450,27 @@ $('new').onclick=async()=>{
  $('new').disabled=false;
 };
 
+/* ---- Sync-Bedienung ---- */
+$('sync').addEventListener('click',async e=>{
+ const b=e.target.closest('[data-sy]');if(!b)return;const a=b.dataset.sy;
+ try{
+  if(a==='send'){const m=$('symail').value.trim();if(!/^\S+@\S+\.\S+$/.test(m)){toast('Bitte eine gültige E-Mail eingeben');return}
+   b.disabled=true;S.mail=m;await sendCode(m);S.step='code';b.blur();await renderSync();$('sycode')?.focus();toast('Code wurde geschickt')}
+  else if(a==='verify'){const c=$('sycode').value.replace(/\s/g,'');if(!c){$('sycode').focus();return}
+   b.disabled=true;$('sycode').blur();await verifyCode(S.mail,c);S.step='mail';toast(S.member?'Angemeldet – Daten werden abgeglichen':'Angemeldet, aber nicht freigeschaltet')}
+  else if(a==='back'){S.step='mail';renderSync()}
+  else if(a==='now')Sync.now();
+  else if(a==='out')ask('Abmelden?','Die Anlagen bleiben auf diesem Gerät, werden aber nicht mehr abgeglichen.',logout,'Abmelden');
+ }catch(err){console.log(err);b.disabled=false;
+  toast(err.status===429?'Zu viele Versuche – bitte kurz warten':a==='verify'?'Code falsch oder abgelaufen':err instanceof HttpErr?err.message:'Server nicht erreichbar');renderSync()}
+});
+$('sync').addEventListener('keydown',e=>{if(e.key!=='Enter')return;
+ if(e.target.id==='symail')$('sync').querySelector('[data-sy=send]')?.click();
+ if(e.target.id==='sycode')$('sync').querySelector('[data-sy=verify]')?.click()});
+addEventListener('online',()=>Sync.now());
+addEventListener('offline',()=>renderSync());
+setInterval(()=>{if(document.visibilityState==='visible')Sync.now()},30000);
+
 /* ---- Sicherung ---- */
 const toDataURL=b=>new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=()=>rej(r.error);r.readAsDataURL(b)});
 $('exp').onclick=async()=>{
@@ -304,7 +478,7 @@ $('exp').onclick=async()=>{
  const btn=$('exp');btn.disabled=true;st('Sichert…');
  try{
   const objekte=[...docs.values()],fotos={};
-  for(const o of objekte)for(const id of photoIds(o)){const b=await assets.get(id);if(b)fotos[id]=await toDataURL(b)}
+  for(const o of objekte)for(const id of photoIds(o)){const b=await assets.get(id)||await fetchFoto(id).catch(()=>null);if(b)fotos[id]=await toDataURL(b)}
   const blob=new Blob([JSON.stringify({app:'anlagen-doku',v:1,datum:new Date().toISOString(),objekte,fotos})],{type:'application/json'});
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='anlagen-doku-'+new Date().toISOString().slice(0,10)+'.json';
   document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),10000);
@@ -316,12 +490,15 @@ $('imp').addEventListener('change',async e=>{
  const f=e.target.files[0];e.target.value='';if(!f||!db)return;
  let data;try{data=JSON.parse(await f.text())}catch(err){toast('Datei ist keine gültige Sicherung');return}
  if(data?.app!=='anlagen-doku'||!Array.isArray(data.objekte)){toast('Datei ist keine gültige Sicherung');return}
- ask('Sicherung laden?',`${data.objekte.length} Anlagen aus der Sicherung werden übernommen. Anlagen, die es hier schon gibt, werden durch den Stand der Sicherung ersetzt.`,async()=>{
+ ask('Sicherung laden?',`${data.objekte.length} Anlagen aus der Sicherung werden übernommen${shared()?' und mit allen Geräten geteilt':''}. Anlagen, die es hier schon gibt, werden durch den Stand der Sicherung ersetzt.`,async()=>{
   st('Lade Sicherung…');
   try{
-   for(const [id,u] of Object.entries(data.fotos||{}))await assets.put(id,await (await fetch(u)).blob());
-   await tx('objekte','readwrite',s=>{data.objekte.forEach(o=>o&&o.id&&s.put(o))});
-   await emit();toast(data.objekte.length+' Anlagen geladen');
+   const fotos=[];for(const [id,u] of Object.entries(data.fotos||{}))fotos.push([id,await (await fetch(u)).blob()]);
+   await tx(['objekte','fotos','outbox'],'readwrite',t=>{
+    fotos.forEach(([id,b])=>{os(t,'fotos').put(b,id);queue(t,{t:'up',id})});
+    data.objekte.forEach(o=>{if(o&&o.id){os(t,'objekte').put(o);queue(t,{t:'patch',id:o.id,patch:o})}});
+   });
+   await changed();toast(data.objekte.length+' Anlagen geladen');
   }catch(err){console.log(err);toast('Laden fehlgeschlagen')}
   st('Gespeichert');
  },'Laden');
@@ -362,5 +539,6 @@ route();
    else if(!o&&!cur)renderDet();
   }else renderList();
  },err=>{console.log(err);st('Speicherfehler');loaded=true;renderList()});
+ if(S.on){S.sess=(await getMeta('sess'))||null;renderSync();Sync.now()}
 })();
 }

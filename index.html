@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Meine Webseite</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <nav>
+      <span class="logo">Meine Seite</span>
+      <ul>
+        <li><a href="#start">Start</a></li>
+        <li><a href="#ueber">Über mich</a></li>
+        <li><a href="#kontakt">Kontakt</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <main>
+    <section id="start" class="hero">
+      <h1>Willkommen!</h1>
+      <p>Das ist eine einfache Webseite – schlicht, schnell und übersichtlich.</p>
+      <button id="gruss-btn">Klick mich</button>
+      <p id="gruss" class="gruss"></p>
+    </section>
+
+    <section id="ueber">
+      <h2>Über mich</h2>
+      <p>Hier steht ein kurzer Text über dich oder dein Projekt. Ersetze ihn einfach durch deinen eigenen Inhalt.</p>
+      <div class="karten">
+        <div class="karte">
+          <h3>Idee</h3>
+          <p>Worum geht es hier?</p>
+        </div>
+        <div class="karte">
+          <h3>Projekt</h3>
+          <p>Woran arbeitest du gerade?</p>
+        </div>
+        <div class="karte">
+          <h3>Ziel</h3>
+          <p>Wo soll die Reise hingehen?</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="kontakt">
+      <h2>Kontakt</h2>
+      <p>Schreib mir gerne eine Nachricht.</p>
+      <a class="button" href="mailto:deine@email.at">E-Mail senden</a>
+    </section>
+  </main>
+
+  <footer>
+    <p>&copy; <span id="jahr"></span> Meine Seite</p>
+  </footer>
+
+  <script>
+    document.getElementById('jahr').textContent = new Date().getFullYear();
+    document.getElementById('gruss-btn').addEventListener('click', () => {
+      const stunde = new Date().getHours();
+      const gruss = stunde < 12 ? 'Guten Morgen!' : stunde < 18 ? 'Guten Tag!' : 'Guten Abend!';
+      document.getElementById('gruss').textContent = gruss + ' Schön, dass du da bist.';
+    });
+  </script>
+</body>
+</html>

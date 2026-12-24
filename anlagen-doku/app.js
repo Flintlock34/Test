@@ -5,7 +5,7 @@ const nid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 
 /* ---- Sync-Konfiguration (config.js) ---- */
 const CFG=window.SYNC_CONFIG||{};
-const S={on:!!(CFG.url&&CFG.anonKey),url:String(CFG.url||'').replace(/\/+$/,''),key:CFG.anonKey,sess:null,member:null,busy:false,again:false,last:0,err:'',step:'mail',mail:''};
+const S={on:!!(CFG.url&&CFG.anonKey),url:String(CFG.url||'').replace(/\/+$/,''),key:CFG.anonKey,sess:null,member:null,busy:false,again:false,last:0,err:'',step:'pw',mail:''};
 
 /* ---- lokaler Speicher (IndexedDB): Anlagen, Fotos, Warteschlange ---- */
 let idbP=null;
@@ -89,9 +89,17 @@ function ensureToken(){
   finally{refreshing=null}
  })());
 }
+// Eigene Zugänge ohne echte E-Mail: "max" → max@anlagen.intern
+const DOM='anlagen.intern';
+const toEmail=u=>{u=u.trim().toLowerCase();if(u.includes('@'))return u;
+ return u.replace(/ä/g,'ae').replace(/ö/g,'oe').replace(/ü/g,'ue').replace(/ß/g,'ss').replace(/\s+/g,'.').replace(/[^a-z0-9._-]/g,'')+'@'+DOM};
+const who=m=>String(m||'').endsWith('@'+DOM)?m.slice(0,-DOM.length-1):m;
 const sendCode=mail=>api('/auth/v1/otp',{method:'POST',auth:false,body:{email:mail,create_user:true}});
-async function verifyCode(mail,code){
- await saveSess(await api('/auth/v1/verify',{method:'POST',auth:false,body:{type:'email',email:mail,token:code}}));
+const verifyCode=async(mail,code)=>loginDone(await api('/auth/v1/verify',{method:'POST',auth:false,body:{type:'email',email:mail,token:code}}));
+async function loginPw(user,pw){const email=toEmail(user);S.mail=email;
+ await loginDone(await api('/auth/v1/token?grant_type=password',{method:'POST',auth:false,body:{email,password:pw}}))}
+async function loginDone(j){
+ await saveSess(j);
  S.member=await api('/rest/v1/rpc/is_member',{method:'POST',body:{}});
  if(S.member&&!(await getMeta('seeded:'+S.url))){await seed();await setMeta('seeded:'+S.url,true)}
  renderSync();Sync.now();
@@ -178,15 +186,17 @@ async function renderSync(){
  if(!S.sess){
   head='Sync: nicht angemeldet';
   html=S.step==='code'
-   ?`<p>Code an <b>${esc(S.mail)}</b> geschickt. Bitte aus der E-Mail eingeben:</p><div class="row"><input id="sycode" inputmode="numeric" autocomplete="one-time-code" placeholder="Code" maxlength="10" aria-label="Code aus der E-Mail"><button class="btn" data-sy="verify">Anmelden</button><button class="lnk" data-sy="back">Andere E-Mail</button></div>`
-   :`<p><b>Geräte-Sync:</b> Mit der Firmen-E-Mail anmelden, damit alle freigeschalteten Kollegen dieselben Anlagen sehen.</p><div class="row"><input id="symail" type="email" autocomplete="email" placeholder="name@firma.at" value="${esc(S.mail)}" aria-label="E-Mail"><button class="btn" data-sy="send">Code schicken</button></div>`;
+   ?`<p>Code an <b>${esc(S.mail)}</b> geschickt. Bitte aus der E-Mail eingeben:</p><div class="row"><input id="sycode" inputmode="numeric" autocomplete="one-time-code" placeholder="Code" maxlength="10" aria-label="Code aus der E-Mail"><button class="btn" data-sy="verify">Anmelden</button><button class="lnk" data-sy="tomail">Andere E-Mail</button></div>`
+   :S.step==='mail'
+   ?`<p><b>Geräte-Sync:</b> Code an deine E-Mail-Adresse schicken lassen.</p><div class="row"><input id="symail" type="email" autocomplete="email" placeholder="name@firma.at" value="${esc(S.mail.endsWith('@'+DOM)?'':S.mail)}" aria-label="E-Mail"><button class="btn" data-sy="send">Code schicken</button></div><button class="lnk" data-sy="topw">Zurück zur Anmeldung mit Passwort</button>`
+   :`<p><b>Geräte-Sync:</b> Mit deinem Zugang anmelden, damit alle Kollegen dieselben Anlagen sehen.</p><div class="row"><input id="syuser" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Benutzername" value="${esc(who(S.mail))}" aria-label="Benutzername"><input id="sypw" type="password" autocomplete="current-password" placeholder="Passwort" aria-label="Passwort"><button class="btn" data-sy="pw">Anmelden</button></div><button class="lnk" data-sy="tomail">Stattdessen mit E-Mail-Code anmelden</button>`;
  }else if(S.member===false){
   head='Sync: kein Zugriff';
-  html=`<p><b>${esc(S.sess.email)}</b> ist für den Sync nicht freigeschaltet. Bitte beim Admin melden.</p><div class="row"><button class="btn alt" data-sy="out">Abmelden</button></div>`;
+  html=`<p><b>${esc(who(S.sess.email))}</b> ist für den Sync nicht freigeschaltet. Bitte beim Admin melden.</p><div class="row"><button class="btn alt" data-sy="out">Abmelden</button></div>`;
  }else{
   const off=!navigator.onLine;
   head=off?'Offline':S.busy?'Gleicht ab…':S.err?'Sync-Fehler':n?n+' ausstehend':'Synchronisiert';
-  html=`<p><b>Geräte-Sync</b> · angemeldet als ${esc(S.sess.email)}<br>${off?'Offline – Änderungen werden übertragen, sobald wieder Netz da ist.':S.err?'Fehler: '+esc(S.err):S.last?'Zuletzt abgeglichen um '+new Date(S.last).toLocaleTimeString('de-AT',{hour:'2-digit',minute:'2-digit'}):'Noch nicht abgeglichen'}${n?` · ${n} Änderung${n>1?'en':''} warten`:''}</p><div class="row"><button class="btn alt" data-sy="now"${S.busy||off?' disabled':''}>Jetzt abgleichen</button><button class="lnk" data-sy="out">Abmelden</button></div>`;
+  html=`<p><b>Geräte-Sync</b> · angemeldet als ${esc(who(S.sess.email))}<br>${off?'Offline – Änderungen werden übertragen, sobald wieder Netz da ist.':S.err?'Fehler: '+esc(S.err):S.last?'Zuletzt abgeglichen um '+new Date(S.last).toLocaleTimeString('de-AT',{hour:'2-digit',minute:'2-digit'}):'Noch nicht abgeglichen'}${n?` · ${n} Änderung${n>1?'en':''} warten`:''}</p><div class="row"><button class="btn alt" data-sy="now"${S.busy||off?' disabled':''}>Jetzt abgleichen</button><button class="lnk" data-sy="out">Abmelden</button></div>`;
  }
  sy.textContent=head;
  if(box.contains(document.activeElement)&&document.activeElement.tagName==='INPUT')return;
@@ -457,14 +467,20 @@ $('sync').addEventListener('click',async e=>{
   if(a==='send'){const m=$('symail').value.trim();if(!/^\S+@\S+\.\S+$/.test(m)){toast('Bitte eine gültige E-Mail eingeben');return}
    b.disabled=true;S.mail=m;await sendCode(m);S.step='code';b.blur();await renderSync();$('sycode')?.focus();toast('Code wurde geschickt')}
   else if(a==='verify'){const c=$('sycode').value.replace(/\s/g,'');if(!c){$('sycode').focus();return}
-   b.disabled=true;$('sycode').blur();await verifyCode(S.mail,c);S.step='mail';toast(S.member?'Angemeldet – Daten werden abgeglichen':'Angemeldet, aber nicht freigeschaltet')}
-  else if(a==='back'){S.step='mail';renderSync()}
+   b.disabled=true;$('sycode').blur();await verifyCode(S.mail,c);S.step='pw';toast(S.member?'Angemeldet – Daten werden abgeglichen':'Angemeldet, aber nicht freigeschaltet')}
+  else if(a==='pw'){const u=$('syuser').value.trim(),p=$('sypw').value;
+   if(!u){$('syuser').focus();return}if(!p){$('sypw').focus();return}
+   b.disabled=true;$('sypw').blur();await loginPw(u,p);toast(S.member?'Angemeldet – Daten werden abgeglichen':'Angemeldet, aber nicht freigeschaltet')}
+  else if(a==='tomail'){S.step='mail';renderSync()}
+  else if(a==='topw'){S.step='pw';renderSync()}
   else if(a==='now')Sync.now();
   else if(a==='out')ask('Abmelden?','Die Anlagen bleiben auf diesem Gerät, werden aber nicht mehr abgeglichen.',logout,'Abmelden');
  }catch(err){console.log(err);b.disabled=false;
-  toast(err.status===429?'Zu viele Versuche – bitte kurz warten':a==='verify'?'Code falsch oder abgelaufen':err instanceof HttpErr?err.message:'Server nicht erreichbar');renderSync()}
+  toast(err.status===429?'Zu viele Versuche – bitte kurz warten':a==='verify'?'Code falsch oder abgelaufen':a==='pw'&&err.status===400?'Benutzername oder Passwort falsch':err instanceof HttpErr?err.message:'Server nicht erreichbar');renderSync()}
 });
 $('sync').addEventListener('keydown',e=>{if(e.key!=='Enter')return;
+ if(e.target.id==='syuser')$('sypw')?.focus();
+ if(e.target.id==='sypw')$('sync').querySelector('[data-sy=pw]')?.click();
  if(e.target.id==='symail')$('sync').querySelector('[data-sy=send]')?.click();
  if(e.target.id==='sycode')$('sync').querySelector('[data-sy=verify]')?.click()});
 addEventListener('online',()=>Sync.now());

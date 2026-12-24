@@ -8,11 +8,19 @@ create table if not exists public.mitglieder (
 );
 alter table public.mitglieder enable row level security;
 
+-- Mitglied ist, wer in der Liste steht, oder einen bestätigten Zugang
+-- name@anlagen.intern hat (vom Admin unter Authentication → Users angelegt;
+-- an diese Domain kann niemand selbst eine Bestätigungsmail empfangen).
 create or replace function public.is_member() returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (
     select 1 from public.mitglieder
     where lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+  ) or exists (
+    select 1 from auth.users u
+    where u.id = auth.uid()
+      and lower(u.email) like '%@anlagen.intern'
+      and u.email_confirmed_at is not null
   );
 $$;
 

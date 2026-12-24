@@ -28,6 +28,9 @@ create table if not exists public.objekte (
 );
 create index if not exists objekte_seq_idx on public.objekte (seq);
 alter table public.objekte enable row level security;
+-- Neuere Projekte geben Tabellen nicht mehr automatisch für die API frei
+revoke all on public.objekte, public.mitglieder from anon, authenticated;
+grant select on public.objekte to authenticated;
 
 drop policy if exists "Mitglieder lesen" on public.objekte;
 create policy "Mitglieder lesen" on public.objekte

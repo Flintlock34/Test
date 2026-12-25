@@ -5,9 +5,11 @@ const nid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 
 /* ---- Sync-Konfiguration (config.js) ---- */
 const CFG=window.SYNC_CONFIG||{};
-const S={on:!!(CFG.url&&CFG.anonKey),url:String(CFG.url||'').replace(/\/+$/,''),key:CFG.anonKey,sess:null,member:null,busy:false,again:false,last:0,err:'',step:'pw',mail:''};
+const S={on:!!(CFG.url&&CFG.anonKey),url:String(CFG.url||'').replace(/\/+$/,''),key:CFG.anonKey,sess:null,member:null,checked:false,boot:false,busy:false,again:false,last:0,err:'',step:'pw',mail:''};
 
 /* ---- lokaler Speicher (IndexedDB): Anlagen, Fotos, Warteschlange ---- */
+// Ohne gültige, freigeschaltete Anmeldung bleibt alles gesperrt. Angemeldet geht es auch offline.
+const unlocked=()=>!!(S.on&&S.sess&&S.member===true);
 let idbP=null;
 const idb=()=>idbP||(idbP=new Promise((res,rej)=>{
  const r=indexedDB.open('anlagen-doku',2);
@@ -76,7 +78,7 @@ async function api(path,{method='GET',body,headers={},auth=true,raw=false}={}){
  const t=await r.text();return t?JSON.parse(t):null;
 }
 async function saveSess(j){
- S.sess=j?{access_token:j.access_token,refresh_token:j.refresh_token,expires_at:j.expires_at||Math.floor(Date.now()/1000)+(j.expires_in||3600),email:j.user?.email||S.sess?.email||S.mail}:null;
+ S.sess=j?{access_token:j.access_token,refresh_token:j.refresh_token,expires_at:j.expires_at||Math.floor(Date.now()/1000)+(j.expires_in||3600),email:j.user?.email||S.sess?.email||S.mail,member:S.member===true}:null;
  await setMeta('sess',S.sess);
 }
 let refreshing=null;
@@ -85,7 +87,7 @@ function ensureToken(){
  if(S.sess.expires_at-60>Date.now()/1000)return Promise.resolve();
  return refreshing||(refreshing=(async()=>{
   try{await saveSess(await api('/auth/v1/token?grant_type=refresh_token',{method:'POST',auth:false,body:{refresh_token:S.sess.refresh_token}}))}
-  catch(e){if(e.status>=400&&e.status<500){await saveSess(null);S.member=null;renderSync()}throw e}
+  catch(e){if(e.status>=400&&e.status<500&&e.status!==429){await saveSess(null);S.member=null;renderSync()}throw e}
   finally{refreshing=null}
  })());
 }
@@ -98,13 +100,23 @@ const sendCode=mail=>api('/auth/v1/otp',{method:'POST',auth:false,body:{email:ma
 const verifyCode=async(mail,code)=>loginDone(await api('/auth/v1/verify',{method:'POST',auth:false,body:{type:'email',email:mail,token:code}}));
 async function loginPw(user,pw){const email=toEmail(user);S.mail=email;
  await loginDone(await api('/auth/v1/token?grant_type=password',{method:'POST',auth:false,body:{email,password:pw}}))}
+async function checkMember(){
+ const m=!!await api('/rest/v1/rpc/is_member',{method:'POST',body:{}});
+ if(!S.sess)return;
+ if(m&&!(await getMeta('seeded:'+S.url))){await seed();await setMeta('seeded:'+S.url,true)}
+ S.member=m;S.checked=true;S.sess.member=m;await setMeta('sess',S.sess);
+}
+const goHome=()=>history.replaceState(null,'',location.pathname+location.search);
 async function loginDone(j){
- await saveSess(j);
- S.member=await api('/rest/v1/rpc/is_member',{method:'POST',body:{}});
- if(S.member&&!(await getMeta('seeded:'+S.url))){await seed();await setMeta('seeded:'+S.url,true)}
+ S.member=null;S.checked=false;S.err='';goHome();
+ await saveSess(j);await checkMember();
  renderSync();Sync.now();
 }
-async function logout(){try{await api('/auth/v1/logout',{method:'POST'})}catch(e){}await saveSess(null);S.member=null;S.err='';renderSync()}
+async function logout(){
+ if(pend.size){clearTimeout(tmr);await flush()}
+ try{await api('/auth/v1/logout',{method:'POST'})}catch(e){}
+ await saveSess(null);S.member=null;S.checked=false;S.err='';goHome();renderSync();
+}
 // Beim ersten Login auf einem Gerät: alles, was schon lokal liegt, hochladen
 function seed(){return tx(['objekte','fotos','outbox'],'readwrite',t=>{const ob=os(t,'outbox');
  os(t,'fotos').getAllKeys().onsuccess=e=>e.target.result.forEach(id=>ob.add({t:'up',id}));
@@ -170,36 +182,47 @@ const Sync={
   if(!navigator.onLine){renderSync();return}
   S.busy=true;renderSync();
   try{
-   if(S.member==null)S.member=await api('/rest/v1/rpc/is_member',{method:'POST',body:{}});
+   if(!S.checked)await checkMember();
    if(S.member){await push();await pull();S.last=Date.now();S.err='';prefetch()}
-  }catch(e){console.log('sync',e);if(e.status===403)S.member=false;S.err=e.status===401?'Anmeldung abgelaufen':e.status===403?'Kein Zugriff':e instanceof HttpErr?e.message:'Server nicht erreichbar'}
+  }catch(e){console.log('sync',e);if(e.status===403)await checkMember().catch(()=>{});S.err=e.status===401?'Anmeldung abgelaufen':e.status===403?'Kein Zugriff':e instanceof HttpErr?e.message:'Server nicht erreichbar'}
   S.busy=false;renderSync();
   if(S.again){S.again=false;this.now()}
  }
 };
-async function renderSync(){
- const box=$('sync'),sy=$('sy');
- if(!S.on){box.hidden=sy.hidden=true;return}
- box.hidden=sy.hidden=false;
- const n=await tx('outbox','readonly',t=>os(t,'outbox').count()).catch(()=>0);
- let head,html;
- if(!S.sess){
-  head='Sync: nicht angemeldet';
-  html=S.step==='code'
-   ?`<p>Code an <b>${esc(S.mail)}</b> geschickt. Bitte aus der E-Mail eingeben:</p><div class="row"><input id="sycode" inputmode="numeric" autocomplete="one-time-code" placeholder="Code" maxlength="10" aria-label="Code aus der E-Mail"><button class="btn" data-sy="verify">Anmelden</button><button class="lnk" data-sy="tomail">Andere E-Mail</button></div>`
+/* ---- Anmeldefenster ---- */
+let lgKey=null,wasOpen=null;
+const btnOut='<button class="lnk" data-sy="out">Abmelden</button>';
+function renderLogin(){
+ let k,h;
+ if(!S.on){k='off';h='<p>Die Anmeldung ist nicht eingerichtet (config.js).</p>'}
+ else if(!S.boot){k='boot';h='<p>Lade…</p>'}
+ else if(!db){k='nodb';h='<p>Dieser Browser erlaubt kein lokales Speichern (z. B. privater Modus). Eine Anmeldung ist so nicht möglich.</p>'}
+ else if(!S.sess){k=S.step;
+  h=S.step==='code'
+   ?`<p>Code an <b>${esc(S.mail)}</b> geschickt. Bitte aus der E-Mail eingeben:</p><label class="f">Code<input id="sycode" inputmode="numeric" autocomplete="one-time-code" maxlength="10"></label><button class="btn" data-sy="verify">Anmelden</button><button class="lnk" data-sy="tomail">Andere E-Mail</button>`
    :S.step==='mail'
-   ?`<p><b>Geräte-Sync:</b> Code an deine E-Mail-Adresse schicken lassen.</p><div class="row"><input id="symail" type="email" autocomplete="email" placeholder="name@firma.at" value="${esc(S.mail.endsWith('@'+DOM)?'':S.mail)}" aria-label="E-Mail"><button class="btn" data-sy="send">Code schicken</button></div><button class="lnk" data-sy="topw">Zurück zur Anmeldung mit Passwort</button>`
-   :`<p><b>Geräte-Sync:</b> Mit deinem Zugang anmelden, damit alle Kollegen dieselben Anlagen sehen.</p><div class="row"><input id="syuser" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Benutzername" value="${esc(who(S.mail))}" aria-label="Benutzername"><input id="sypw" type="password" autocomplete="current-password" placeholder="Passwort" aria-label="Passwort"><button class="btn" data-sy="pw">Anmelden</button></div><button class="lnk" data-sy="tomail">Stattdessen mit E-Mail-Code anmelden</button>`;
- }else if(S.member===false){
-  head='Sync: kein Zugriff';
-  html=`<p><b>${esc(who(S.sess.email))}</b> ist für den Sync nicht freigeschaltet. Bitte beim Admin melden.</p><div class="row"><button class="btn alt" data-sy="out">Abmelden</button></div>`;
- }else{
-  const off=!navigator.onLine;
-  head=off?'Offline':S.busy?'Gleicht ab…':S.err?'Sync-Fehler':n?n+' ausstehend':'Synchronisiert';
-  html=`<p><b>Geräte-Sync</b> · angemeldet als ${esc(who(S.sess.email))}<br>${off?'Offline – Änderungen werden übertragen, sobald wieder Netz da ist.':S.err?'Fehler: '+esc(S.err):S.last?'Zuletzt abgeglichen um '+new Date(S.last).toLocaleTimeString('de-AT',{hour:'2-digit',minute:'2-digit'}):'Noch nicht abgeglichen'}${n?` · ${n} Änderung${n>1?'en':''} warten`:''}</p><div class="row"><button class="btn alt" data-sy="now"${S.busy||off?' disabled':''}>Jetzt abgleichen</button><button class="lnk" data-sy="out">Abmelden</button></div>`;
+   ?`<label class="f">E-Mail<input id="symail" type="email" autocomplete="email" placeholder="name@firma.at" value="${esc(S.mail.endsWith('@'+DOM)?'':S.mail)}"></label><button class="btn" data-sy="send">Code schicken</button><button class="lnk" data-sy="topw">Zurück zur Anmeldung mit Passwort</button>`
+   :`<label class="f">Benutzername<input id="syuser" autocomplete="username" autocapitalize="none" spellcheck="false" value="${esc(who(S.mail))}"></label><label class="f">Passwort<input id="sypw" type="password" autocomplete="current-password"></label><button class="btn" data-sy="pw">Anmelden</button><button class="lnk" data-sy="tomail">Stattdessen mit E-Mail-Code anmelden</button>`;
+ }else if(S.member===false){k='no';h=`<p><b>${esc(who(S.sess.email))}</b> ist nicht freigeschaltet. Bitte beim Admin melden.</p>${btnOut}`}
+ else{
+  const m=!navigator.onLine?'Offline – der Zugang kann erst mit Internetverbindung geprüft werden.':S.err;
+  k='check:'+m;h=m?`<p>${esc(m)}</p><button class="btn" data-sy="now">Erneut versuchen</button>${btnOut}`:'<p>Zugang wird geprüft…</p>';
  }
+ // Nur bei Zustandswechsel neu zeichnen, sonst gingen Eingaben verloren
+ if(k!==lgKey){lgKey=k;$('lerr').textContent='';$('lg').innerHTML=h}
+}
+async function renderSync(){
+ const open=unlocked();
+ if(open){lgKey=null;$('lg').innerHTML=''}else renderLogin();
+ if(open!==wasOpen){wasOpen=open;$('hr').hidden=!open;route()}
+ const box=$('sync'),sy=$('sy');
+ if(!open){box.innerHTML='';sy.textContent='';return}
+ const n=await tx('outbox','readonly',t=>os(t,'outbox').count()).catch(()=>0);
+ if(!unlocked())return;
+ const off=!navigator.onLine;
+ const head=off?'Offline':S.busy?'Gleicht ab…':S.err?'Sync-Fehler':n?n+' ausstehend':'Synchronisiert';
+ const html=`<p><b>Geräte-Sync</b> · angemeldet als ${esc(who(S.sess.email))}<br>${off?'Offline – Änderungen werden übertragen, sobald wieder Netz da ist.':S.err?'Fehler: '+esc(S.err):S.last?'Zuletzt abgeglichen um '+new Date(S.last).toLocaleTimeString('de-AT',{hour:'2-digit',minute:'2-digit'}):'Noch nicht abgeglichen'}${n?` · ${n} Änderung${n>1?'en':''} warten`:''}</p><div class="row"><button class="btn alt" data-sy="now"${S.busy||off?' disabled':''}>Jetzt abgleichen</button><button class="lnk" data-sy="out">Abmelden</button></div>`;
  sy.textContent=head;
- if(box.contains(document.activeElement)&&document.activeElement.tagName==='INPUT')return;
  box.innerHTML=html;
 }
 
@@ -422,7 +445,7 @@ V.addEventListener('input',e=>{
 V.addEventListener('change',e=>{const t=e.target;if(t.dataset.up&&t.files.length){upload(t.dataset.up,t.files);t.value=''}});
 V.addEventListener('click',async e=>{
  const b=e.target.closest('button');if(!b)return;
- if(b.hasAttribute('data-back')){location.hash='';return}
+ if(b.hasAttribute('data-back')){location.hash='anlagen';return}
  if(b.hasAttribute('data-tab')){tab=b.dataset.tab;renderDet();V.querySelector('.tabs')?.scrollIntoView({block:'start'});return}
  if(!cur)return;
  if(b.classList.contains('chip')){
@@ -447,11 +470,12 @@ V.addEventListener('click',async e=>{
  if(b.id==='rm'){const o=cur;ask('Anlage löschen?',`„${o.name||'Ohne Adresse'}“ samt allen Angaben, Stiegen und Fotos wird ${shared()?'auf allen Geräten ':''}gelöscht.`,async()=>{
   try{clearTimeout(tmr);pend.clear();await db.doc('objekte/'+o.id).delete();
    await dropPhotos(o);for(const s of stiegen(o))await dropPhotos(s.x);
-   docs.delete(o.id);location.hash='';toast('Anlage gelöscht')}catch(err){toast('Löschen fehlgeschlagen')}});}
+   docs.delete(o.id);location.hash='anlagen';toast('Anlage gelöscht')}catch(err){toast('Löschen fehlgeschlagen')}});}
 });
 V.addEventListener('keydown',e=>{if(e.target.id==='stn'&&e.key==='Enter')V.querySelector('[data-mkst]')?.click()});
 $('q').addEventListener('input',renderList);
 $('new').onclick=async()=>{
+ if(!unlocked())return;
  if(!db){toast('Speichern ist in diesem Browser nicht möglich.');return}
  const id=nid(),o={id,name:'',c:Date.now(),u:Date.now()};
  $('new').disabled=true;
@@ -461,28 +485,31 @@ $('new').onclick=async()=>{
 };
 
 /* ---- Sync-Bedienung ---- */
-$('sync').addEventListener('click',async e=>{
- const b=e.target.closest('[data-sy]');if(!b)return;const a=b.dataset.sy;
+const say=t=>{if(unlocked())toast(t);else $('lerr').textContent=t};
+async function onSync(e){
+ const b=e.target.closest('[data-sy]');if(!b)return;const a=b.dataset.sy;$('lerr').textContent='';
  try{
-  if(a==='send'){const m=$('symail').value.trim();if(!/^\S+@\S+\.\S+$/.test(m)){toast('Bitte eine gültige E-Mail eingeben');return}
+  if(a==='send'){const m=$('symail').value.trim();if(!/^\S+@\S+\.\S+$/.test(m)){say('Bitte eine gültige E-Mail eingeben');return}
    b.disabled=true;S.mail=m;await sendCode(m);S.step='code';b.blur();await renderSync();$('sycode')?.focus();toast('Code wurde geschickt')}
   else if(a==='verify'){const c=$('sycode').value.replace(/\s/g,'');if(!c){$('sycode').focus();return}
-   b.disabled=true;$('sycode').blur();await verifyCode(S.mail,c);S.step='pw';toast(S.member?'Angemeldet – Daten werden abgeglichen':'Angemeldet, aber nicht freigeschaltet')}
+   b.disabled=true;$('sycode').blur();await verifyCode(S.mail,c);S.step='pw';if(S.member)toast('Angemeldet – Daten werden abgeglichen')}
   else if(a==='pw'){const u=$('syuser').value.trim(),p=$('sypw').value;
    if(!u){$('syuser').focus();return}if(!p){$('sypw').focus();return}
-   b.disabled=true;$('sypw').blur();await loginPw(u,p);toast(S.member?'Angemeldet – Daten werden abgeglichen':'Angemeldet, aber nicht freigeschaltet')}
-  else if(a==='tomail'){S.step='mail';renderSync()}
-  else if(a==='topw'){S.step='pw';renderSync()}
+   b.disabled=true;$('sypw').blur();await loginPw(u,p);if(S.member)toast('Angemeldet – Daten werden abgeglichen')}
+  else if(a==='tomail'){S.step='mail';renderSync();$('symail')?.focus()}
+  else if(a==='topw'){S.step='pw';renderSync();$('syuser')?.focus()}
   else if(a==='now')Sync.now();
-  else if(a==='out')ask('Abmelden?','Die Anlagen bleiben auf diesem Gerät, werden aber nicht mehr abgeglichen.',logout,'Abmelden');
+  else if(a==='out')ask('Abmelden?','Die Anlagen sind danach gesperrt und erst nach erneuter Anmeldung wieder sichtbar.',logout,'Abmelden');
  }catch(err){console.log(err);b.disabled=false;
-  toast(err.status===429?'Zu viele Versuche – bitte kurz warten':a==='verify'?'Code falsch oder abgelaufen':a==='pw'&&err.status===400?'Benutzername oder Passwort falsch':err instanceof HttpErr?err.message:'Server nicht erreichbar');renderSync()}
-});
-$('sync').addEventListener('keydown',e=>{if(e.key!=='Enter')return;
+  renderSync();say(err.status===429?'Zu viele Versuche – bitte kurz warten':a==='verify'?'Code falsch oder abgelaufen':a==='pw'&&err.status===400?'Benutzername oder Passwort falsch':err instanceof HttpErr?err.message:'Server nicht erreichbar')}
+}
+$('sync').addEventListener('click',onSync);
+$('login-v').addEventListener('click',onSync);
+$('login-v').addEventListener('keydown',e=>{if(e.key!=='Enter')return;
  if(e.target.id==='syuser')$('sypw')?.focus();
- if(e.target.id==='sypw')$('sync').querySelector('[data-sy=pw]')?.click();
- if(e.target.id==='symail')$('sync').querySelector('[data-sy=send]')?.click();
- if(e.target.id==='sycode')$('sync').querySelector('[data-sy=verify]')?.click()});
+ if(e.target.id==='sypw')$('lg').querySelector('[data-sy=pw]')?.click();
+ if(e.target.id==='symail')$('lg').querySelector('[data-sy=send]')?.click();
+ if(e.target.id==='sycode')$('lg').querySelector('[data-sy=verify]')?.click()});
 addEventListener('online',()=>Sync.now());
 addEventListener('offline',()=>renderSync());
 setInterval(()=>{if(document.visibilityState==='visible')Sync.now()},30000);
@@ -490,7 +517,7 @@ setInterval(()=>{if(document.visibilityState==='visible')Sync.now()},30000);
 /* ---- Sicherung ---- */
 const toDataURL=b=>new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=()=>rej(r.error);r.readAsDataURL(b)});
 $('exp').onclick=async()=>{
- if(!db)return;
+ if(!db||!unlocked())return;
  const btn=$('exp');btn.disabled=true;st('Sichert…');
  try{
   const objekte=[...docs.values()],fotos={};
@@ -503,7 +530,7 @@ $('exp').onclick=async()=>{
  btn.disabled=false;st('Gespeichert');
 };
 $('imp').addEventListener('change',async e=>{
- const f=e.target.files[0];e.target.value='';if(!f||!db)return;
+ const f=e.target.files[0];e.target.value='';if(!f||!db||!unlocked())return;
  let data;try{data=JSON.parse(await f.text())}catch(err){toast('Datei ist keine gültige Sicherung');return}
  if(data?.app!=='anlagen-doku'||!Array.isArray(data.objekte)){toast('Datei ist keine gültige Sicherung');return}
  ask('Sicherung laden?',`${data.objekte.length} Anlagen aus der Sicherung werden übernommen${shared()?' und mit allen Geräten geteilt':''}. Anlagen, die es hier schon gibt, werden durch den Stand der Sicherung ersetzt.`,async()=>{
@@ -524,9 +551,14 @@ $('imp').addEventListener('change',async e=>{
 function route(){
  const m=location.hash.match(/^#a-([a-z0-9]+)$/);
  if(pend.size)flush();
+ const show=id=>['login-v','home-v','list-v','det-v'].forEach(v=>{$(v).hidden=v!==id});
+ if(!unlocked()){
+  // Gesperrt: auch bereits gezeichnete Daten aus der Seite entfernen
+  cur=null;tab='';$('lb').close();$('cf').close();$('q').value='';$('list').innerHTML='';$('det-v').innerHTML='';$('lbi').removeAttribute('src');$('lbc').value='';
+  show('login-v');return}
  if(m){const o=docs.get(m[1]);if(!cur||cur.id!==m[1])tab='';cur=o?structuredClone(o):null;if(!o&&!loaded){$('det-v').innerHTML='<p style="color:var(--mute)">Lade…</p>'}else renderDet();
-  $('list-v').hidden=true;$('det-v').hidden=false;scrollTo(0,0)}
- else{cur=null;tab='';$('det-v').hidden=true;$('list-v').hidden=false;renderList()}
+  show('det-v');scrollTo(0,0)}
+ else{cur=null;tab='';if(location.hash==='#anlagen'){show('list-v');renderList()}else show('home-v')}
 }
 addEventListener('hashchange',route);
 
@@ -538,14 +570,15 @@ addEventListener('appinstalled',()=>{instEv=null;$('inst').hidden=true});
 $('inst').onclick=async()=>{if(!instEv)return;instEv.prompt();await instEv.userChoice;instEv=null;$('inst').hidden=true};
 
 /* ---- Start ---- */
-route();
+renderSync();
 (async()=>{
  try{if(!window.indexedDB)throw new Error('kein IndexedDB');await idb();db=localDB;assets=localAssets}catch(e){console.log(e);db=null;assets=null}
- if(!db){st('Nur Ansicht');loaded=true;renderList();$('list').insertAdjacentHTML('afterbegin','<p style="color:var(--mute)">Dieser Browser erlaubt kein lokales Speichern (z. B. privater Modus).</p>');return}
+ if(!db){S.boot=true;renderSync();return}
  navigator.storage?.persist?.().catch(()=>{});
  db.collection('objekte').onSnapshot(snap=>{
   loaded=true;st(pend.size?'Speichert…':'Gespeichert');
   docs=new Map(snap.docs.map(d=>{const x={...d.data()};x.id=d.id;return[d.id,x]}));
+  if(!unlocked())return;
   const m=location.hash.match(/^#a-([a-z0-9]+)$/);
   if(m){
    const o=docs.get(m[1]);
@@ -554,7 +587,8 @@ route();
    else if(cur&&o&&!pend.size&&!saving&&!typing&&!$('lb').open&&!$('cf').open&&o.u!==cur.u){cur=structuredClone(o);renderDet()}
    else if(!o&&!cur)renderDet();
   }else renderList();
- },err=>{console.log(err);st('Speicherfehler');loaded=true;renderList()});
- if(S.on){S.sess=(await getMeta('sess'))||null;renderSync();Sync.now()}
+ },err=>{console.log(err);st('Speicherfehler');loaded=true;if(unlocked())renderList()});
+ if(S.on){S.sess=(await getMeta('sess').catch(()=>null))||null;S.member=S.sess?.member===true?true:null}
+ S.boot=true;renderSync();Sync.now();
 })();
 }

@@ -1,4 +1,4 @@
-const CACHE = 'anlagen-doku-v2';
+const CACHE = 'anlagen-doku-v3';
 const SHELL = [
   './',
   './index.html',

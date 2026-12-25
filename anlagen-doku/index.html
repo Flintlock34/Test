@@ -20,6 +20,7 @@
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#111315);--ink:light-dark(#17191c,#eceef0);--mute:light-dark(#5d636b,#9aa1a9);--line:light-dark(#e3e5e8,#2a2e33);--card:light-dark(#f4f5f7,#1a1d21);--acc:light-dark(#1a5fd0,#6aa6ff);--head:light-dark(#0e3a86,#0b2350);--blue:light-dark(#0a8a9e,#3fc6d8);--chip:light-dark(#ffffff,#22262b)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 html,body{margin:0}
 body{background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
 h1,h2,h3{font-family:"Barlow Condensed",Barlow,sans-serif;line-height:1.05;margin:0}
@@ -64,10 +65,23 @@ header p{margin:2px 0 0;opacity:.88;font-size:15px}
 .sync b{color:var(--ink)}
 .sync .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 .sync input{flex:1 1 220px;font-size:16px;padding:11px 12px;border:1.5px solid var(--line);border-radius:9px;background:var(--bg);color:var(--ink);min-height:48px}
-.sync+.backup{margin-top:12px}
 .backup{margin-top:34px;padding:14px;background:var(--card);border-radius:12px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;color:var(--mute);font-size:14px}
 .backup p{margin:0;flex:1 1 260px}
 .backup input{position:absolute;width:1px;height:1px;opacity:0}
+
+#login-v{padding-block:clamp(28px,10vh,110px) 60px}
+.win{max-width:380px;margin:0 auto;padding:24px;border:1.5px solid var(--line);border-radius:14px;background:var(--bg);box-shadow:0 14px 44px rgb(0 0 0/.18)}
+.win h2{font-size:30px;margin-bottom:14px}
+.win p{margin:0}
+#lg{display:grid;gap:14px}
+#lg .lnk{justify-self:start}
+#lerr{color:light-dark(#b3261e,#ff9a91);font-weight:600;font-size:15px}
+#lerr:not(:empty){margin-top:12px}
+
+#home-v{padding-block:28px 60px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr));gap:14px}
+.tile{display:grid;place-content:center;min-height:120px;padding:18px;border-radius:14px;background:var(--head);color:#fff;text-decoration:none;font:700 32px/1.05 "Barlow Condensed",Barlow,sans-serif}
+.tile:hover{filter:brightness(1.15)}
 
 #det-v{padding-block:16px 80px}
 .top{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:14px}
@@ -140,20 +154,36 @@ dialog::backdrop{background:rgb(0 0 0/.75)}
    <path d="M14 60V52h54" fill="none" stroke="#5fe0ec" stroke-width="3.5"/>
   </svg>
   <div class="hd"><h1>Anlagen-Doku</h1><p>Wohnanlagen · Heizung, Warmwasser, Absperrungen, Schlüssel</p></div>
-  <div class="hr"><div id="st">Lade…</div><div id="sy" hidden></div><button id="inst" hidden>App installieren</button></div>
+  <div class="hr"><div class="hr" id="hr" hidden><div id="st">Lade…</div><div id="sy"></div></div><button id="inst" hidden>App installieren</button></div>
  </div>
 </header>
 
-<main id="list-v" class="wrap">
+<main id="login-v" class="wrap">
+ <div class="win" role="region" aria-labelledby="lgt">
+  <h2 id="lgt">Anmeldung</h2>
+  <div id="lg"><p>Lade…</p></div>
+  <p id="lerr" role="alert"></p>
+ </div>
+</main>
+
+<main id="home-v" class="wrap" hidden>
+ <!-- Weitere Bereiche: hier eine zusätzliche Schaltfläche (a.tile) einfügen -->
+ <nav class="tiles" aria-label="Bereiche">
+  <a class="tile" href="#anlagen">Anlagen</a>
+ </nav>
+ <div class="sync" id="sync"></div>
+</main>
+
+<main id="list-v" class="wrap" hidden>
+ <div class="top"><a class="back" href="#" style="display:inline-flex;align-items:center;text-decoration:none">‹ Startseite</a></div>
  <div class="bar">
   <input id="q" type="search" placeholder="Adresse, PLZ, Hausverwaltung suchen" aria-label="Suchen">
   <button class="btn" id="new">+ Neue Anlage</button>
  </div>
  <div id="list"></div>
  <p class="legend" id="leg" hidden>Die fünf Balken: Heizung · Warmwasser · Ventile · Absperrungen · Schlüssel – blau heißt dokumentiert.</p>
- <div class="sync" id="sync" hidden></div>
  <div class="backup">
-  <p>Alle Daten und Fotos liegen auf diesem Gerät – mit Geräte-Sync zusätzlich am Server. Eine Sicherung als Datei schadet trotzdem nicht.</p>
+  <p>Alle Daten und Fotos liegen auf diesem Gerät und am Server. Eine Sicherung als Datei schadet trotzdem nicht.</p>
   <button class="btn alt" id="exp">Sicherung speichern</button>
   <label class="btn alt" style="display:inline-grid;place-content:center;position:relative">Sicherung laden<input type="file" id="imp" accept="application/json,.json"></label>
  </div>

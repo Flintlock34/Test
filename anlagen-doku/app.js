@@ -113,7 +113,7 @@ async function loginDone(j){
  renderSync();Sync.now();
 }
 async function logout(){
- if(pend.size){clearTimeout(tmr);await flush()}
+ if(pend.size)await commit();
  try{await api('/auth/v1/logout',{method:'POST'})}catch(e){}
  await saveSess(null);S.member=null;S.checked=false;S.err='';goHome();renderSync();
 }
@@ -239,15 +239,15 @@ const DEF=[
   {k:'v',m:1,o:['Danfoss','Herz','Heimeier','Oventrop','TA','Comap','Sonstige']},
   {k:'typ',tx:'Modell / Gewinde / Kopf (z. B. RA-N, M30 × 1,5)'}]},
  {k:'s4',t:'Wohnungsabsperrungen',sub:[
-  {h:'Heizung',c:'hz',f:[{k:'hzo',l:'Wo',m:1,o:ORTE},{k:'hzt',l:'Typ',m:1,o:['Kugelhahn','Schrägsitzventil','Strangregulierventil','Am Verteiler','Sonstige']}]},
-  {h:'Wasser',c:'ws',f:[{k:'wso',l:'Wo',m:1,o:ORTE},{k:'wst',l:'Typ',m:1,o:['Kugelhahn','Schrägsitzventil','Beim Wasserzähler','Sonstige']}]}]},
+  {h:'Heizung',c:'hz',f:[{k:'hzo',l:'Wo',m:1,o:ORTE},{k:'hzt',l:'Typ',m:1,o:['Kugelhahn','Schrägsitzventil','Strangregulierventil','Am Verteiler','Sonstige']},{k:'nhz',l:'Anmerkung',ta:1}]},
+  {h:'Wasser',c:'ws',f:[{k:'wso',l:'Wo',m:1,o:ORTE},{k:'wst',l:'Typ',m:1,o:['Kugelhahn','Schrägsitzventil','Beim Wasserzähler','Sonstige']},{k:'nws',l:'Anmerkung',ta:1}]}]},
  {k:'s5',t:'Schlüssel',hint:'Tresor-Codes bitte nicht hier eintragen.',f:[
   {k:'v',o:['Schlüsseltresor vor Ort','Schlüssel in der Firma','Bei Hausverwaltung / Hausbetreuung','Kein Zugang hinterlegt']},
   {k:'ort',tx:'Standort Tresor / Schlüsselnummer in der Firma'}]}
 ];
 const fieldsOf=d=>d.sub?d.sub.flatMap(s=>s.f):d.f;
 const flabel=(d,f)=>{const u=d.sub&&d.sub.find(u=>u.f.includes(f));return (u?u.h+' ':'')+(f.tx||f.l||'')};
-let db=null,assets=null,docs=new Map(),cur=null,tab='',pend=new Set(),tmr=null,saving=false,loaded=false,lbIdx=0,lbSec=null,lbObj=null,lbKey=null;
+let db=null,assets=null,docs=new Map(),cur=null,tab='',pend=new Set(),tmr=null,fresh=new Set(),gone=new Set(),neu=new Set(),draft=null,dT=null,showAll=false,saving=false,loaded=false,lbIdx=0,lbSec=null,lbObj=null,lbKey=null;
 
 const st=t=>{$('st').textContent=t};
 const toast=t=>{const e=$('toast');e.textContent=t;e.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('on'),2600)};
@@ -266,17 +266,19 @@ const shared=()=>S.on&&S.sess&&S.member;
 /* ---- Liste ---- */
 function renderList(){
  const q=$('q').value.trim().toLowerCase();
- const all=[...docs.values()].sort((a,b)=>(a.plz||'~').localeCompare(b.plz||'~','de',{numeric:true})||(a.name||'').localeCompare(b.name||'','de'));
+ const all=[...docs.values()].sort((a,b)=>(a.name||'~').localeCompare(b.name||'~','de',{numeric:true,sensitivity:'base'}));
  const rows=all.filter(o=>!q||[o.name,o.plz,o.hv,o.kontakt].join(' ').toLowerCase().includes(q));
  $('leg').hidden=!all.length;
  if(!loaded){$('list').innerHTML='<p style="color:var(--mute)">Lade Anlagen…</p>';return}
  if(!all.length){$('list').innerHTML=`<div class="empty"><h2>Noch keine Anlage erfasst</h2><p>Leg die erste Wohnanlage an und tipp dich durch die fünf Punkte: Heizungsanlage, Warmwasser, Heizkörperventile, Absperrungen in den Wohnungen und Schlüssel. Bei mehreren Stiegen erfasst du pro Stiege nur, was anders ist. Fotos gehen direkt mit der Handykamera.</p>${db?'<button class="btn" onclick="document.getElementById(\'new\').click()">Erste Anlage anlegen</button>':''}</div>`;return}
  if(!rows.length){$('list').innerHTML='<p style="color:var(--mute)">Keine Anlage passt zur Suche.</p>';return}
- $('list').innerHTML=rows.map(o=>{
+ const cap=!q&&rows.length>5,vis=cap&&!showAll?rows.slice(0,5):rows;
+ $('list').innerHTML=vis.map(o=>{
   const n=photoCount(o),ns=stiegen(o).length;
   return `<a class="it" href="#a-${esc(o.id)}"><h3>${esc(o.name||'Ohne Adresse')}</h3>
   <div class="seg" aria-label="${DEF.filter(d=>done(o,d)).length} von 5 dokumentiert">${DEF.map(d=>`<i class="${done(o,d)?'on':''}"></i>`).join('')}</div>
-  <div class="m">${esc([o.plz&&'PLZ '+o.plz,o.hv,ns?ns+(ns>1?' Stiegen':' Stiege'):'',n?n+' Fotos':'',o.u?'zuletzt '+fmt(o.u):''].filter(Boolean).join(' · '))}</div></a>`}).join('');
+  <div class="m">${esc([o.plz&&'PLZ '+o.plz,o.hv,ns?ns+(ns>1?' Stiegen':' Stiege'):'',n?n+' Fotos':'',o.u?'zuletzt '+fmt(o.u):''].filter(Boolean).join(' · '))}</div></a>`}).join('')
+  +(cap?`<button class="more" id="more" aria-expanded="${showAll}">${showAll?'Weniger anzeigen':'Alle '+rows.length+' Anlagen anzeigen'}<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" style="transform:rotate(${showAll?180:0}deg)"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`:'');
 }
 
 /* ---- Detail ---- */
@@ -288,6 +290,7 @@ function chips(f,s,sk){
 }
 function field(f,s,sk){
  if(f.tx)return `<label class="f fl">${esc(f.tx)}<input data-s="${sk}" data-f="${f.k}" value="${esc(s[f.k]||'')}"></label>`;
+ if(f.ta)return `<label class="f fl">${esc(f.l)}${tab?' zu dieser Stiege':''}<textarea data-s="${sk}" data-f="${f.k}">${esc(s[f.k]||'')}</textarea></label>`;
  return chips(f,s,sk);
 }
 function photos(s,sk){
@@ -297,7 +300,7 @@ function photos(s,sk){
 }
 function form(d,s){
  return `${d.sub?`<div class="sub">${d.sub.map(u=>`<div><h3 class="${u.c}">${u.h}</h3>${u.f.map(f=>field(f,s,d.k)).join('')}</div>`).join('')}</div>`:d.f.map(f=>field(f,s,d.k)).join('')}
-  <label class="f fl">Anmerkungen${tab?' zu dieser Stiege':''}<textarea data-s="${d.k}" data-f="n">${esc(s.n||'')}</textarea></label>
+  ${d.sub&&!(s.n||'').trim()?'':`<label class="f fl">${d.sub?'Gemeinsame Anmerkung (frühere Einträge)':'Anmerkungen'+(tab?' zu dieser Stiege':'')}<textarea data-s="${d.k}" data-f="n">${esc(s.n||'')}</textarea></label>`}
   ${photos(s,d.k)}`;
 }
 function badge(d){
@@ -342,19 +345,53 @@ function renderDet(){
 function badges(){if(cur)DEF.forEach(d=>{const b=$('b-'+d.k);if(b)b.innerHTML=badge(d)})}
 
 /* ---- Speichern ---- */
-function mark(k){pend.add(k);cur.u=Date.now();st('Speichert…');clearTimeout(tmr);tmr=setTimeout(flush,500)}
+// Änderungen werden erst gespeichert, wenn man beim Verlassen der Anlage bestätigt.
+// Bis dahin liegt ein Entwurf nur auf diesem Gerät (übersteht auch Sperren oder Schließen der App).
+function mark(k){pend.add(k);cur.u=Date.now();st('Nicht gespeichert');saveDraft()}
+function saveDraft(now){
+ clearTimeout(dT);
+ const w=()=>{if(cur&&pend.size)setMeta('draft',{id:cur.id,data:structuredClone(cur),keys:[...pend],fresh:[...fresh],gone:[...gone],neu:neu.has(cur.id)}).catch(()=>{})};
+ now?w():dT=setTimeout(w,300);
+}
+async function clearDraft(){clearTimeout(dT);draft=null;await setMeta('draft',null).catch(()=>{})}
 async function flush(){
- if(!db||!cur||!pend.size)return;
- if(saving){clearTimeout(tmr);tmr=setTimeout(flush,400);return}
+ if(!db||!cur||!pend.size)return true;
  saving=true;const id=cur.id,patch={u:cur.u};pend.forEach(k=>patch[k]=cur[k]===undefined?'':cur[k]);pend.clear();
- try{await db.doc('objekte/'+id).update(structuredClone(patch));st(pend.size?'Speichert…':'Gespeichert')}
- catch(e){console.log('save',e);st('Nicht gespeichert');toast('Speichern fehlgeschlagen – Speicherplatz am Gerät prüfen.');Object.keys(patch).forEach(k=>k!=='u'&&pend.add(k))}
- saving=false;if(pend.size){clearTimeout(tmr);tmr=setTimeout(flush,1500)}
+ let ok=true;
+ try{await db.doc('objekte/'+id).update(structuredClone(patch));st('Gespeichert')}
+ catch(e){ok=false;console.log('save',e);st('Nicht gespeichert');toast('Speichern fehlgeschlagen – Speicherplatz am Gerät prüfen.');Object.keys(patch).forEach(k=>k!=='u'&&pend.add(k))}
+ saving=false;return ok;
+}
+async function commit(){
+ if(!await flush())return false;
+ for(const id of gone)try{await assets?.delete(id)}catch(e){}
+ gone.clear();fresh.clear();if(cur)neu.delete(cur.id);await clearDraft();
+ toast(navigator.onLine?'✓ Änderungen gespeichert':'✓ Gespeichert – wird übertragen, sobald wieder Netz da ist');
+ return true;
+}
+async function discard(){
+ const o=cur;
+ for(const id of fresh)try{await assets?.delete(id)}catch(e){}
+ fresh.clear();gone.clear();pend.clear();await clearDraft();
+ if(o&&neu.has(o.id)){neu.delete(o.id);try{await db.doc('objekte/'+o.id).delete();docs.delete(o.id)}catch(e){}}
+ cur=null;st('Gespeichert');toast('Änderungen verworfen');
+}
+let svWant=null;
+function askSave(want){
+ svWant=want;const d=$('sv');
+ if(!d){commit().then(ok=>{if(ok)location.hash=want});return}
+ d.showModal();
+}
+if($('sv')){
+ $('svs').onclick=async()=>{$('sv').close();if(await commit())location.hash=svWant};
+ $('svd').onclick=async()=>{$('sv').close();await discard();location.hash=svWant};
+ $('svk').onclick=()=>$('sv').close();
 }
 addEventListener('visibilitychange',()=>{
- if(document.visibilityState==='hidden'&&pend.size){clearTimeout(tmr);flush()}
+ if(document.visibilityState==='hidden'&&pend.size)saveDraft(true);
  if(document.visibilityState==='visible')Sync.now();
 });
+addEventListener('beforeunload',e=>{if(pend.size){saveDraft(true);e.preventDefault();e.returnValue=''}});
 
 /* ---- Stiegen ---- */
 function addStiegen(n){
@@ -367,6 +404,7 @@ function addStiegen(n){
  }
  mark('stl');return first;
 }
+const deferPhotos=o=>{for(const d of DEF)for(const p of (o?.[d.k]?.p||[]))gone.add(p.id)};
 async function dropPhotos(s){for(const d of DEF)for(const p of (s?.[d.k]?.p||[]))try{await assets?.delete(p.id)}catch(e){}}
 
 /* ---- Fotos ---- */
@@ -387,7 +425,7 @@ async function upload(sk,files){
  for(const f of list){
   try{
    const b=await shrink(f);
-   const r=await assets.upload(b);
+   const r=await assets.upload(b);fresh.add(r.id);
    const s=sec(obj,sk);(s.p||(s.p=[])).push({id:r.id,c:'',t:Date.now()});
    if(o===cur)mark(key);
   }catch(e){console.log('upload',e);toast(e?.message||'Foto konnte nicht gespeichert werden.')}
@@ -409,8 +447,7 @@ $('lb').addEventListener('close',()=>{if(cur)renderDet()});
 $('lb').addEventListener('keydown',e=>{if(e.target.id==='lbc')return;if(e.key==='ArrowLeft'){lbIdx--;showLb()}if(e.key==='ArrowRight'){lbIdx++;showLb()}});
 $('lbc').addEventListener('input',e=>{const x=lbObj?.[lbSec]?.p?.[lbIdx];if(x){x.c=e.target.value;mark(lbKey)}});
 $('lbd').onclick=()=>ask('Foto löschen?','Das Foto wird aus dieser Anlage entfernt.',async()=>{
- const p=lbObj[lbSec].p,[x]=p.splice(lbIdx,1);mark(lbKey);
- try{await assets?.delete(x.id)}catch(e){}
+ const p=lbObj[lbSec].p,[x]=p.splice(lbIdx,1);mark(lbKey);gone.add(x.id);
  if(p.length)showLb();else $('lb').close();badges();
 },'Löschen');
 
@@ -458,28 +495,29 @@ V.addEventListener('click',async e=>{
   addStiegen(n);tab='';renderDet();toast(n+(n>1?' Stiegen angelegt':' Stiege angelegt'));return}
  if(b.hasAttribute('data-addst')){tab=addStiegen(1);renderDet();setTimeout(()=>$('stname')?.select(),50);return}
  if(b.id==='strm'){const id=tab,x=cur['x_'+id];ask('Stiege löschen?',`„${x.name||'Stiege'}“ mit allen Abweichungen und Fotos wird gelöscht.`,async()=>{
-   await dropPhotos(x);cur['x_'+id]=null;cur.stl=(cur.stl||[]).filter(s=>s!==id);mark('x_'+id);mark('stl');tab='';renderDet()});return}
+   deferPhotos(x);cur['x_'+id]=null;cur.stl=(cur.stl||[]).filter(s=>s!==id);mark('x_'+id);mark('stl');tab='';renderDet()});return}
  if(b.dataset.ovr){const d=b.dataset.ovr,g=cur[d]||{},c={};
-  DEF.find(x=>x.k===d)&&fieldsOf(DEF.find(x=>x.k===d)).forEach(f=>{if(g[f.k]!=null)c[f.k]=Array.isArray(g[f.k])?[...g[f.k]]:g[f.k]});
+  DEF.find(x=>x.k===d)&&fieldsOf(DEF.find(x=>x.k===d)).forEach(f=>{if(!f.ta&&g[f.k]!=null)c[f.k]=Array.isArray(g[f.k])?[...g[f.k]]:g[f.k]});
   c.n='';c.p=[];cur['x_'+tab][d]=c;mark('x_'+tab);renderDet();$('sec-'+d)?.scrollIntoView({block:'start'});return}
  if(b.dataset.reset){const d=b.dataset.reset,x=cur['x_'+tab],s=x[d]||{};
-  const go=async()=>{for(const p of (s.p||[]))try{await assets?.delete(p.id)}catch(err){};delete x[d];mark('x_'+tab);renderDet()};
+  const go=async()=>{deferPhotos({[d]:s});delete x[d];mark('x_'+tab);renderDet()};
   if((s.p||[]).length||(s.n||'').trim())ask('Abweichung entfernen?','Die Angaben, Anmerkungen und Fotos dieser Stiege zu diesem Punkt werden gelöscht.',go,'Entfernen');else go();return}
  if(b.dataset.ph){openLb(b.dataset.ph,+b.dataset.i);return}
  if(b.id==='cp'){try{await navigator.clipboard.writeText(summary(cur));toast('Zusammenfassung kopiert')}catch(err){toast('Kopieren nicht erlaubt')}return}
  if(b.id==='rm'){const o=cur;ask('Anlage löschen?',`„${o.name||'Ohne Adresse'}“ samt allen Angaben, Stiegen und Fotos wird ${shared()?'auf allen Geräten ':''}gelöscht.`,async()=>{
-  try{clearTimeout(tmr);pend.clear();await db.doc('objekte/'+o.id).delete();
+  try{clearTimeout(tmr);pend.clear();fresh.forEach(id=>gone.add(id));for(const id of gone)try{await assets?.delete(id)}catch(err){};fresh.clear();gone.clear();neu.delete(o.id);await clearDraft();await db.doc('objekte/'+o.id).delete();
    await dropPhotos(o);for(const s of stiegen(o))await dropPhotos(s.x);
    docs.delete(o.id);location.hash='anlagen';toast('Anlage gelöscht')}catch(err){toast('Löschen fehlgeschlagen')}});}
 });
 V.addEventListener('keydown',e=>{if(e.target.id==='stn'&&e.key==='Enter')V.querySelector('[data-mkst]')?.click()});
 $('q').addEventListener('input',renderList);
+$('list').addEventListener('click',e=>{if(e.target.closest('#more')){showAll=!showAll;renderList()}});
 $('new').onclick=async()=>{
  if(!unlocked())return;
  if(!db){toast('Speichern ist in diesem Browser nicht möglich.');return}
  const id=nid(),o={id,name:'',c:Date.now(),u:Date.now()};
  $('new').disabled=true;
- try{await db.doc('objekte/'+id).set(o);docs.set(id,o);location.hash='a-'+id;setTimeout(()=>$('adr')?.focus(),50)}
+ try{await db.doc('objekte/'+id).set(o);docs.set(id,o);neu.add(id);location.hash='a-'+id;setTimeout(()=>$('adr')?.focus(),50)}
  catch(e){toast('Anlegen fehlgeschlagen')}
  $('new').disabled=false;
 };
@@ -550,13 +588,19 @@ $('imp').addEventListener('change',async e=>{
 /* ---- Routing ---- */
 function route(){
  const m=location.hash.match(/^#a-([a-z0-9]+)$/);
- if(pend.size)flush();
+ if(cur&&unlocked()&&(!m||m[1]!==cur.id)){
+  // Anlage wird verlassen: bei Änderungen erst fragen
+  if(pend.size){const want=location.hash||'#';history.replaceState(null,'','#a-'+cur.id);askSave(want);return}
+  if(neu.has(cur.id)){const id=cur.id;neu.delete(id);docs.delete(id);db?.doc('objekte/'+id).delete().catch(()=>{})}
+ }
  const show=id=>['login-v','home-v','list-v','det-v'].forEach(v=>{$(v).hidden=v!==id});
  if(!unlocked()){
   // Gesperrt: auch bereits gezeichnete Daten aus der Seite entfernen
   cur=null;tab='';$('lb').close();$('cf').close();$('q').value='';$('list').innerHTML='';$('det-v').innerHTML='';$('lbi').removeAttribute('src');$('lbc').value='';
   show('login-v');return}
- if(m){const o=docs.get(m[1]);if(!cur||cur.id!==m[1])tab='';cur=o?structuredClone(o):null;if(!o&&!loaded){$('det-v').innerHTML='<p style="color:var(--mute)">Lade…</p>'}else renderDet();
+ if(m){const o=docs.get(m[1]);if(!cur||cur.id!==m[1])tab='';
+  if(draft&&draft.id===m[1]){cur=draft.data;pend=new Set(draft.keys);fresh=new Set(draft.fresh);gone=new Set(draft.gone);if(draft.neu)neu.add(draft.id);draft=null;st('Nicht gespeichert');setTimeout(()=>toast('Nicht gespeicherte Änderungen wiederhergestellt'),300);renderDet();show('det-v');scrollTo(0,0);return}
+  if(!cur||cur.id!==m[1]||!pend.size)cur=o?structuredClone(o):null;if(!o&&!loaded){$('det-v').innerHTML='<p style="color:var(--mute)">Lade…</p>'}else renderDet();
   show('det-v');scrollTo(0,0)}
  else{cur=null;tab='';if(location.hash==='#anlagen'){show('list-v');renderList()}else show('home-v')}
 }
@@ -589,6 +633,8 @@ renderSync();
   }else renderList();
  },err=>{console.log(err);st('Speicherfehler');loaded=true;if(unlocked())renderList()});
  if(S.on){S.sess=(await getMeta('sess').catch(()=>null))||null;S.member=S.sess?.member===true?true:null}
+ draft=await getMeta('draft').catch(()=>null);
+ if(draft?.id&&location.hash!=='#a-'+draft.id)history.replaceState(null,'','#a-'+draft.id);
  S.boot=true;renderSync();Sync.now();
 })();
 }

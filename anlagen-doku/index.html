@@ -240,8 +240,9 @@ dialog::backdrop{background:rgb(0 0 0/.75)}
 <dialog id="sv" aria-labelledby="svt"><div class="in"><h2 id="svt">Änderungen speichern?</h2><p style="margin:0">Du hast in dieser Anlage etwas geändert. Sollen die Änderungen gespeichert werden?</p><div class="row"><button class="btn alt" id="svd">Verwerfen</button><button class="btn alt" id="svk">Weiter bearbeiten</button><button class="btn" id="svs">Speichern</button></div></div></dialog>
 <div id="toast" role="status"></div>
 
-<script src="config.js"></script>
-<script src="app.js"></script>
+<!-- Bei jedem Update die Nummer hier und in sw.js (VERSION) erhöhen -->
+<script src="config.js?v=7"></script>
+<script src="app.js?v=7"></script>
 <script>
 /* Zurück-Knopf am Ende jeder Anlage (nach "Schlüssel").
    Er löst einfach den oberen Zurück-Knopf aus, damit app.js nicht geändert werden muss. */

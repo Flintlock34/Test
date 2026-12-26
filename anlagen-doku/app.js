@@ -104,6 +104,8 @@ async function checkMember(){
  const m=!!await api('/rest/v1/rpc/is_member',{method:'POST',body:{}});
  if(!S.sess)return;
  if(m&&!(await getMeta('seeded:'+S.url))){await seed();await setMeta('seeded:'+S.url,true)}
+ if(m&&S.member!==true)await loadDraft();
+ if(!S.sess)return;
  S.member=m;S.checked=true;S.sess.member=m;await setMeta('sess',S.sess);
 }
 const goHome=()=>history.replaceState(null,'',location.pathname+location.search);
@@ -247,7 +249,7 @@ const DEF=[
 ];
 const fieldsOf=d=>d.sub?d.sub.flatMap(s=>s.f):d.f;
 const flabel=(d,f)=>{const u=d.sub&&d.sub.find(u=>u.f.includes(f));return (u?u.h+' ':'')+(f.tx||f.l||'')};
-let db=null,assets=null,docs=new Map(),cur=null,tab='',pend=new Set(),tmr=null,fresh=new Set(),gone=new Set(),neu=new Set(),draft=null,dT=null,showAll=false,saving=false,loaded=false,lbIdx=0,lbSec=null,lbObj=null,lbKey=null;
+let db=null,assets=null,docs=new Map(),cur=null,tab='',pend=new Set(),tmr=null,fresh=new Set(),gone=new Set(),neu=new Set(),draft=null,dOwner='',dT=null,showAll=false,saving=false,loaded=false,lbIdx=0,lbSec=null,lbObj=null,lbKey=null;
 
 const st=t=>{$('st').textContent=t};
 const toast=t=>{const e=$('toast');e.textContent=t;e.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('on'),2600)};
@@ -348,12 +350,24 @@ function badges(){if(cur)DEF.forEach(d=>{const b=$('b-'+d.k);if(b)b.innerHTML=ba
 // Änderungen werden erst gespeichert, wenn man beim Verlassen der Anlage bestätigt.
 // Bis dahin liegt ein Entwurf nur auf diesem Gerät (übersteht auch Sperren oder Schließen der App).
 function mark(k){pend.add(k);cur.u=Date.now();st('Nicht gespeichert');saveDraft()}
+// Jeder Benutzer hat seinen eigenen Entwurf (dOwner), er wird nur ihm wieder geöffnet.
+const draftKey=()=>'draft:'+dOwner;
 function saveDraft(now){
  clearTimeout(dT);
- const w=()=>{if(cur&&pend.size)setMeta('draft',{id:cur.id,data:structuredClone(cur),keys:[...pend],fresh:[...fresh],gone:[...gone],neu:neu.has(cur.id)}).catch(()=>{})};
+ const w=()=>{if(cur&&pend.size)setMeta(draftKey(),{id:cur.id,data:structuredClone(cur),keys:[...pend],fresh:[...fresh],gone:[...gone],neu:neu.has(cur.id)}).catch(()=>{})};
  now?w():dT=setTimeout(w,300);
 }
-async function clearDraft(){clearTimeout(dT);draft=null;await setMeta('draft',null).catch(()=>{})}
+async function clearDraft(){clearTimeout(dT);draft=null;await setMeta(draftKey(),null).catch(()=>{})}
+// Vor dem Entsperren: Entwurf des angemeldeten Benutzers holen und dessen Anlage ansteuern
+async function loadDraft(){
+ dOwner=S.sess.email||'';draft=null;
+ try{
+  let d=await getMeta(draftKey());
+  if(!d&&(d=await getMeta('draft'))){await setMeta(draftKey(),d);await setMeta('draft',null)} // Entwurf aus der Vorversion
+  draft=d||null;
+ }catch(e){console.log('draft',e)}
+ if(draft?.id&&location.hash!=='#a-'+draft.id)history.replaceState(null,'','#a-'+draft.id);
+}
 async function flush(){
  if(!db||!cur||!pend.size)return true;
  saving=true;const id=cur.id,patch={u:cur.u};pend.forEach(k=>patch[k]=cur[k]===undefined?'':cur[k]);pend.clear();
@@ -363,9 +377,10 @@ async function flush(){
  saving=false;return ok;
 }
 async function commit(){
+ const id0=cur?.id;
  if(!await flush())return false;
  for(const id of gone)try{await assets?.delete(id)}catch(e){}
- gone.clear();fresh.clear();if(cur)neu.delete(cur.id);await clearDraft();
+ gone.clear();fresh.clear();neu.delete(id0);await clearDraft();
  toast(navigator.onLine?'✓ Änderungen gespeichert':'✓ Gespeichert – wird übertragen, sobald wieder Netz da ist');
  return true;
 }
@@ -595,8 +610,9 @@ function route(){
  }
  const show=id=>['login-v','home-v','list-v','det-v'].forEach(v=>{$(v).hidden=v!==id});
  if(!unlocked()){
-  // Gesperrt: auch bereits gezeichnete Daten aus der Seite entfernen
-  cur=null;tab='';$('lb').close();$('cf').close();$('q').value='';$('list').innerHTML='';$('det-v').innerHTML='';$('lbi').removeAttribute('src');$('lbc').value='';
+  // Gesperrt: Entwurf sofort sichern, dann auch bereits gezeichnete Daten aus der Seite entfernen
+  if(cur&&pend.size){saveDraft(true);pend.clear();fresh.clear();gone.clear();neu.delete(cur.id)}
+  cur=null;tab='';$('lb').close();$('cf').close();$('sv')?.close();$('q').value='';$('list').innerHTML='';$('det-v').innerHTML='';$('lbi').removeAttribute('src');$('lbc').value='';
   show('login-v');return}
  if(m){const o=docs.get(m[1]);if(!cur||cur.id!==m[1])tab='';
   if(draft&&draft.id===m[1]){cur=draft.data;pend=new Set(draft.keys);fresh=new Set(draft.fresh);gone=new Set(draft.gone);if(draft.neu)neu.add(draft.id);draft=null;st('Nicht gespeichert');setTimeout(()=>toast('Nicht gespeicherte Änderungen wiederhergestellt'),300);renderDet();show('det-v');scrollTo(0,0);return}
@@ -633,8 +649,7 @@ renderSync();
   }else renderList();
  },err=>{console.log(err);st('Speicherfehler');loaded=true;if(unlocked())renderList()});
  if(S.on){S.sess=(await getMeta('sess').catch(()=>null))||null;S.member=S.sess?.member===true?true:null}
- draft=await getMeta('draft').catch(()=>null);
- if(draft?.id&&location.hash!=='#a-'+draft.id)history.replaceState(null,'','#a-'+draft.id);
+ if(unlocked())await loadDraft();
  S.boot=true;renderSync();Sync.now();
 })();
 }

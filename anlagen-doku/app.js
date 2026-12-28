@@ -235,14 +235,13 @@ const DEF=[
   {k:'v',m:1,o:['Gas','Öl','Fernwärme','Wärmepumpe','Pellets / Biomasse','Gasetagenheizung je Wohnung','Elektro','Sonstige']},
   {k:'ort',tx:'Standort Heizraum / Übergabestation'}]},
  {k:'s2',t:'Warmwasser',hint:'Mehrfachauswahl, wenn es gemischt ist.',f:[
-  {k:'v',m:1,o:['Zentral','Elektrospeicher (Boiler)','E-Durchlauferhitzer','Gastherme / Gas-DLE','Wohnungsstation','Wärmepumpenboiler']},
-  {k:'z',l:'Zirkulation',o:['Ja','Nein','Unbekannt']}]},
+  {k:'v',m:1,o:['Zentral','Elektrospeicher (Boiler)','E-Durchlauferhitzer','Gastherme / Gas-DLE','Wohnungsstation','Wärmepumpenboiler']}]},
  {k:'s3',t:'Heizkörperventile',f:[
   {k:'v',m:1,o:['Danfoss','Herz','Heimeier','Oventrop','TA','Comap','Sonstige']},
   {k:'typ',tx:'Modell / Gewinde / Kopf (z. B. RA-N, M30 × 1,5)'}]},
  {k:'s4',t:'Wohnungsabsperrungen',sub:[
-  {h:'Heizung',c:'hz',f:[{k:'hzo',l:'Wo',m:1,o:ORTE},{k:'hzt',l:'Typ',m:1,o:['Kugelhahn','Schrägsitzventil','Strangregulierventil','Am Verteiler','Sonstige']},{k:'nhz',l:'Anmerkung',ta:1}]},
-  {h:'Wasser',c:'ws',f:[{k:'wso',l:'Wo',m:1,o:ORTE},{k:'wst',l:'Typ',m:1,o:['Kugelhahn','Schrägsitzventil','Beim Wasserzähler','Sonstige']},{k:'nws',l:'Anmerkung',ta:1}]}]},
+  {h:'Wasser',c:'ws',f:[{k:'wso',l:'Wo',m:1,o:ORTE},{k:'wst',l:'Typ',m:1,o:['Kugelhahn','Schrägsitzventil','Geradsitzventil','Beim Wasserzähler','Sonstige']},{k:'nws',l:'Anmerkung',ta:1}]},
+  {h:'Heizung',c:'hz',f:[{k:'hzo',l:'Wo',m:1,o:ORTE},{k:'hzt',l:'Typ',m:1,o:['Kugelhahn','Schrägsitzventil','Strangregulierventil','Sonstige']},{k:'nhz',l:'Anmerkung',ta:1}]}]},
  {k:'s5',t:'Schlüssel',hint:'Tresor-Codes bitte nicht hier eintragen.',f:[
   {k:'v',o:['Schlüsseltresor vor Ort','Schlüssel in der Firma','Bei Hausverwaltung / Hausbetreuung','Kein Zugang hinterlegt']},
   {k:'ort',tx:'Standort Tresor / Schlüsselnummer in der Firma'}]}
@@ -270,7 +269,6 @@ function renderList(){
  const q=$('q').value.trim().toLowerCase();
  const all=[...docs.values()].sort((a,b)=>(a.name||'~').localeCompare(b.name||'~','de',{numeric:true,sensitivity:'base'}));
  const rows=all.filter(o=>!q||[o.name,o.plz,o.hv,o.kontakt].join(' ').toLowerCase().includes(q));
- $('leg').hidden=!all.length;
  if(!loaded){$('list').innerHTML='<p style="color:var(--mute)">Lade Anlagen…</p>';return}
  if(!all.length){$('list').innerHTML=`<div class="empty"><h2>Noch keine Anlage erfasst</h2><p>Leg die erste Wohnanlage an und tipp dich durch die fünf Punkte: Heizungsanlage, Warmwasser, Heizkörperventile, Absperrungen in den Wohnungen und Schlüssel. Bei mehreren Stiegen erfasst du pro Stiege nur, was anders ist. Fotos gehen direkt mit der Handykamera.</p>${db?'<button class="btn" onclick="document.getElementById(\'new\').click()">Erste Anlage anlegen</button>':''}</div>`;return}
  if(!rows.length){$('list').innerHTML='<p style="color:var(--mute)">Keine Anlage passt zur Suche.</p>';return}
@@ -278,7 +276,6 @@ function renderList(){
  $('list').innerHTML=vis.map(o=>{
   const n=photoCount(o),ns=stiegen(o).length;
   return `<a class="it" href="#a-${esc(o.id)}"><h3>${esc(o.name||'Ohne Adresse')}</h3>
-  <div class="seg" aria-label="${DEF.filter(d=>done(o,d)).length} von 5 dokumentiert">${DEF.map(d=>`<i class="${done(o,d)?'on':''}"></i>`).join('')}</div>
   <div class="m">${esc([o.plz&&'PLZ '+o.plz,o.hv,ns?ns+(ns>1?' Stiegen':' Stiege'):'',n?n+' Fotos':'',o.u?'zuletzt '+fmt(o.u):''].filter(Boolean).join(' · '))}</div></a>`}).join('')
   +(cap?`<button class="more" id="more" aria-expanded="${showAll}">${showAll?'Weniger anzeigen':'Alle '+rows.length+' Anlagen anzeigen'}<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" style="transform:rotate(${showAll?180:0}deg)"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`:'');
 }

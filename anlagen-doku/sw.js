@@ -1,11 +1,14 @@
 // Bei jedem Update erhöhen, gleiche Nummer wie ?v= in index.html
-const VERSION = '8';
+const VERSION = '11';
 const CACHE = 'anlagen-doku-v' + VERSION;
 const SHELL = [
   './',
   './index.html',
   './config.js?v=' + VERSION,
   './app.js?v=' + VERSION,
+  './wartungen.js?v=' + VERSION,
+  './wartungen-logo.js?v=' + VERSION,
+  './jspdf.umd.min.js',
   './manifest.webmanifest',
   './icons/icon.svg',
   './icons/icon-192.png',

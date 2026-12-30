@@ -185,7 +185,7 @@ const Sync={
   S.busy=true;renderSync();
   try{
    if(!S.checked)await checkMember();
-   if(S.member){await push();await pull();S.last=Date.now();S.err='';prefetch()}
+   if(S.member){await push();await pull();S.last=Date.now();S.err='';prefetch();await window.WART?.sync()}
   }catch(e){console.log('sync',e);if(e.status===403)await checkMember().catch(()=>{});S.err=e.status===401?'Anmeldung abgelaufen':e.status===403?'Kein Zugriff':e instanceof HttpErr?e.message:'Server nicht erreichbar'}
   S.busy=false;renderSync();
   if(S.again){S.again=false;this.now()}
@@ -605,17 +605,18 @@ function route(){
   if(pend.size){const want=location.hash||'#';history.replaceState(null,'','#a-'+cur.id);askSave(want);return}
   if(neu.has(cur.id)){const id=cur.id;neu.delete(id);docs.delete(id);db?.doc('objekte/'+id).delete().catch(()=>{})}
  }
- const show=id=>['login-v','home-v','list-v','det-v'].forEach(v=>{$(v).hidden=v!==id});
+ const show=id=>['login-v','home-v','list-v','det-v','wart-v'].forEach(v=>{$(v).hidden=v!==id});
  if(!unlocked()){
   // Gesperrt: Entwurf sofort sichern, dann auch bereits gezeichnete Daten aus der Seite entfernen
   if(cur&&pend.size){saveDraft(true);pend.clear();fresh.clear();gone.clear();neu.delete(cur.id)}
   cur=null;tab='';$('lb').close();$('cf').close();$('sv')?.close();$('q').value='';$('list').innerHTML='';$('det-v').innerHTML='';$('lbi').removeAttribute('src');$('lbc').value='';
-  show('login-v');return}
+  window.WART?.sperren();show('login-v');return}
  if(m){const o=docs.get(m[1]);if(!cur||cur.id!==m[1])tab='';
   if(draft&&draft.id===m[1]){cur=draft.data;pend=new Set(draft.keys);fresh=new Set(draft.fresh);gone=new Set(draft.gone);if(draft.neu)neu.add(draft.id);draft=null;st('Nicht gespeichert');setTimeout(()=>toast('Nicht gespeicherte Änderungen wiederhergestellt'),300);renderDet();show('det-v');scrollTo(0,0);return}
   if(!cur||cur.id!==m[1]||!pend.size)cur=o?structuredClone(o):null;if(!o&&!loaded){$('det-v').innerHTML='<p style="color:var(--mute)">Lade…</p>'}else renderDet();
   show('det-v');scrollTo(0,0)}
- else{cur=null;tab='';if(location.hash==='#anlagen'){show('list-v');renderList()}else show('home-v')}
+ else{cur=null;tab='';if(/^#w(artungen$|q$|[fved]?-[a-z0-9]+$)/.test(location.hash)&&window.WART){show('wart-v');WART.route()}
+  else if(location.hash==='#anlagen'){show('list-v');renderList()}else{show('home-v');window.WART?.laden()}}
 }
 addEventListener('hashchange',route);
 
@@ -626,9 +627,15 @@ addEventListener('beforeinstallprompt',e=>{e.preventDefault();instEv=e;$('inst')
 addEventListener('appinstalled',()=>{instEv=null;$('inst').hidden=true});
 $('inst').onclick=async()=>{if(!instEv)return;instEv.prompt();await instEv.userChoice;instEv=null;$('inst').hidden=true};
 
+/* ---- Schnittstelle für wartungen.js ---- */
+window.APP={S,api,esc,nid,who,toast,ask,unlocked,docs:()=>docs,sync:()=>Sync.now(),
+ neueAnlage:async a=>{const id=nid(),o={...a,id,c:Date.now(),u:Date.now()};await db.doc('objekte/'+id).set(o);docs.set(id,o);return o}};
+const wartungen=new Promise(ok=>{const s=document.createElement('script');s.src='wartungen.js?v='+(window.APP_VERSION||'');s.onload=ok;s.onerror=()=>{console.warn('wartungen.js fehlt');ok()};document.head.append(s)});
+
 /* ---- Start ---- */
 renderSync();
 (async()=>{
+ await wartungen;
  try{if(!window.indexedDB)throw new Error('kein IndexedDB');await idb();db=localDB;assets=localAssets}catch(e){console.log(e);db=null;assets=null}
  if(!db){S.boot=true;renderSync();return}
  navigator.storage?.persist?.().catch(()=>{});

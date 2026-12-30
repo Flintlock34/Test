@@ -162,6 +162,43 @@ textarea{resize:vertical;min-height:84px}
 .dev{margin:12px 0 0;font-size:13px;color:var(--mute)}
 .lnk{background:none;border:0;padding:4px 0;color:var(--acc);font-weight:600;text-decoration:underline;min-height:32px;font-size:14px}
 
+/* ---------- Wartungen ---------- */
+.tile .cnt{position:absolute;left:20px;top:18px;font:600 13px Inter,sans-serif;background:#ffd84a;color:#111;border-radius:12px;padding:3px 10px}
+#wart-v{padding-block:14px 80px}
+#wart-v .top{margin-bottom:4px}
+#wart-v a.back{display:inline-flex;align-items:center;text-decoration:none}
+#wart-v a.btn{display:inline-grid;place-content:center;text-decoration:none}
+.wh{font-size:clamp(28px,5vw,38px);margin:0 0 14px;overflow-wrap:anywhere}
+.wl{display:grid;gap:10px}
+.wneu{border-color:#e0b400;background:light-dark(#fff8d9,#2e2810);margin-bottom:14px}
+.wb{display:flex;gap:6px;flex-wrap:wrap}
+.wb span,.wz span{font-size:12px;font-weight:500;color:var(--mute);background:var(--card);border-radius:20px;padding:3px 10px}
+.wb .b1{background:var(--accbtn);color:#fff}.wb .b2,.wz .b2{background:light-dark(#fff0b8,#4a3d0c);color:var(--ink)}
+.wwarn{margin:0 0 14px;padding:12px 14px;border-radius:12px;background:light-dark(#fde8e6,#3a1d1b);font-size:14px}
+.wst{margin:0 0 14px;color:var(--mute);font-size:15px}.wst b{color:var(--ink)}
+#wart-v>.hint,.wl>.hint{color:var(--mute);font-size:14px;margin:10px 0 0}
+.wakt{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px}
+.wwahl{display:grid;gap:8px;margin-top:14px}.wwahl .btn{text-align:left}
+.wz{display:block;padding:12px 0;border-top:1px solid var(--line);color:inherit;text-decoration:none}
+.sec h2+.wz{border-top:0}.wz span{margin-left:8px;white-space:nowrap}.wz small{display:block;color:var(--mute);font-size:13px}
+.wg{font-size:20px;margin-top:22px;color:var(--acc)}
+.wp{padding:12px 0;border-bottom:1px solid var(--line);display:grid;gap:8px}
+.wt{display:flex;gap:10px;font-weight:500}.wt i,.wl2 i{flex:none;width:24px;font-style:normal;color:var(--mute);font-variant-numeric:tabular-nums}.wt small{color:var(--mute);font-weight:400}
+.wo{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ww{display:inline-flex;gap:6px;align-items:center;font-size:14px;color:var(--mute)}
+.ww input{width:92px;font-size:16px;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);min-height:44px}
+.wc{display:inline-flex;gap:8px;align-items:center;min-height:44px;font-size:14px}.wc input{width:20px;height:20px;accent-color:var(--accbtn)}
+.wsig{display:block;width:100%;height:170px;margin-top:12px;border:1px solid var(--line);border-radius:12px;background:#fff;touch-action:none}
+.wgo{position:sticky;bottom:0;z-index:5;display:flex;gap:10px;margin-top:18px;padding:12px 0 calc(12px + env(safe-area-inset-bottom));background:var(--bg)}
+.wgo .btn{flex:1}
+.wl2{list-style:none;margin:10px 0 0;padding:0}.wl2 li{display:flex;flex-wrap:wrap;gap:4px 10px;padding:7px 0;border-top:1px solid var(--line);font-size:15px}.wl2 span{flex:1 1 160px}.wl2 b{font-weight:600;margin-left:32px}.wl2 small{flex-basis:100%;padding-left:32px;color:var(--mute)}
+.wgr{margin-top:18px;padding-top:14px;border-top:2px solid var(--line)}
+.wpe{display:grid;gap:10px;margin-top:12px;padding:12px;border-radius:12px;background:var(--card)}
+.wpe .chip{min-width:44px;padding:8px}
+.wm{margin-left:auto;display:flex;gap:6px;align-items:center}.wm button:not(.del){width:44px;height:44px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}.wm button:disabled{opacity:.35}
+.wdiff{list-style:none;margin:8px 0 0;padding:0}.wdiff li{display:grid;gap:3px;padding:10px 0;border-top:1px solid var(--line);font-size:15px;overflow-wrap:anywhere}.wdiff span{font-size:13px;color:var(--mute)}
+.wdiff del{color:light-dark(#b3261e,#ff9a91)}.wdiff ins{text-decoration:none;font-weight:600;color:light-dark(#12703a,#7fdca0)}.wdiff b{color:light-dark(#b3261e,#ff9a91);font-weight:600}
+
 /* ---------- Dialoge ---------- */
 dialog{border:0;border-radius:18px;padding:0;max-width:min(96vw,900px);width:100%;background:var(--surface);color:var(--ink)}
 dialog::backdrop{background:rgb(0 0 0/.75)}
@@ -201,6 +238,7 @@ dialog::backdrop{background:rgb(0 0 0/.75)}
  <!-- Weitere Bereiche: hier eine zusätzliche Schaltfläche (a.tile) einfügen -->
  <nav class="tiles" aria-label="Bereiche">
   <a class="tile" href="#anlagen">Anlagen</a>
+  <a class="tile" href="#wartungen">Wartungen<span class="cnt" id="wcnt" hidden></span></a>
  </nav>
  <div class="sync" id="sync"></div>
 </main>
@@ -221,6 +259,9 @@ dialog::backdrop{background:rgb(0 0 0/.75)}
 
 <main id="det-v" class="wrap" hidden></main>
 
+<!-- Wartungen: Inhalt kommt aus wartungen.js -->
+<main id="wart-v" class="wrap" hidden></main>
+
 <dialog id="lb" aria-label="Foto">
  <figure><img id="lbi" alt=""></figure>
  <div class="row">
@@ -236,8 +277,10 @@ dialog::backdrop{background:rgb(0 0 0/.75)}
 <div id="toast" role="status"></div>
 
 <!-- Bei jedem Update die Nummer hier und in sw.js (VERSION) erhöhen -->
-<script src="config.js?v=8"></script>
-<script src="app.js?v=8"></script>
+<script>window.APP_VERSION='11'</script>
+<script src="config.js?v=11"></script>
+<script src="wartungen-logo.js?v=11"></script>
+<script src="app.js?v=11"></script>
 <script>
 /* Zurück-Knopf am Ende jeder Anlage (nach "Schlüssel").
    Er löst einfach den oberen Zurück-Knopf aus, damit app.js nicht geändert werden muss. */

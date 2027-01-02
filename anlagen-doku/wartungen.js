@@ -34,7 +34,7 @@ async function laden(){
  zaehler();
 }
 const zaehler=()=>{const n=admin?offene().length:0,e=$('wcnt');e.hidden=!n;e.textContent=n+(n>1?' Änderungen':' Änderung')+' zu bestätigen'};
-const offene=oid=>[...M.vorschlaege.values()].filter(p=>p.status==='offen'&&(!oid||p.objekt_id===oid)).sort((a,b)=>a.erstellt<b.erstellt?-1:1);
+const offene=oid=>[...M.vorschlaege.values()].filter(p=>p.status==='offen'&&!M.vorlagen.get(p.objekt_id)?.data.geloescht&&(!oid||p.objekt_id===oid)).sort((a,b)=>a.erstellt<b.erstellt?-1:1);
 const fertige=oid=>[...M.wartungen.values()].filter(w=>w.objekt_id===oid).sort((a,b)=>(b.data.datum||'').localeCompare(a.data.datum||'')||(a.erstellt<b.erstellt?1:-1));
 const entwurf=oid=>[...M.entwuerfe.values()].find(e=>e.oid===oid&&e.owner===mail());
 
@@ -75,7 +75,14 @@ async function abgleich(){
   }
  }catch(e){console.log('wartungen',e);if(e.status===404)fehlt=true;fehler=e.status===404?'Die Wartungen sind am Server noch nicht eingerichtet (supabase/wartungen.sql ausführen).':e.status?e.message:'Server nicht erreichbar'}
  await laden();
+ if(admin&&!fehler&&await loesen())await laden();
  if(neu||fehler)neuZeichnen();
+}
+// Einträge aus der ersten Version hingen an der Anlagen-Doku. Namen einmalig ins Protokoll schreiben, danach sind beide getrennt.
+async function loesen(){
+ let n=0;for(const v of M.vorlagen.values()){const a=anl(v.id);if(v.data.anlage||!a.name)continue;
+  try{await vorlageSpeichern(v.id,{...v.data,anlage:a},v.version);n++}catch(e){console.log('loesen',e)}}
+ return n;
 }
 const sync=()=>laeuft||(laeuft=abgleich().finally(()=>laeuft=null));
 const einreihen=(s,o)=>s('outbox').add({...o,owner:mail()});
@@ -102,7 +109,7 @@ function misch(basis,mein,akt){
 const posText=p=>[p.text+(p.wert?` ____ ${p.einheit}`:''),p.stk&&p.stk+' Stk.',p.opt.join('/')].filter(Boolean).join(' · ');
 function unterschiede(a,b){
  const L=[],f=(wo,alt,neu)=>{if(alt!==neu)L.push({wo,alt,neu})};a=a||{blaetter:[]};
- f('Überschrift',a.titel,b.titel);f('Zusatz',a.zusatz||'',b.zusatz||'');
+ if(a.anlage&&b.anlage){f('Adresse',a.anlage.name,b.anlage.name);f('PLZ',a.anlage.plz,b.anlage.plz);f('Hausverwaltung',a.anlage.hv,b.anlage.hv)}f('Überschrift',a.titel,b.titel);f('Zusatz',a.zusatz||'',b.zusatz||'');
  const paar=(x,y,fn)=>{const m=new Map((x||[]).map(q=>[q.id,q])),n=new Map((y||[]).map(q=>[q.id,q]));
   (y||[]).forEach(q=>fn(m.get(q.id),q));(x||[]).forEach(q=>n.has(q.id)||fn(q,undefined));
   const o=l=>(l||[]).map(q=>q.id).filter(i=>m.has(i)&&n.has(i));return gleich(o(x),o(y))};
@@ -126,10 +133,16 @@ const erledigtPos=(p,x)=>!!(x?.o?.length||(!p.opt.length&&(x?.w||'').trim()));
 let sicht='',arg='',tab=0,f=null,ed=null,suche='',alleJahre=false;
 const zurueck=(h,t)=>`<div class="top"><a class="back" href="#${h}">‹ ${esc(t)}</a></div>`;
 const hinweis=()=>fehler&&navigator.onLine?`<p class="wwarn">${esc(fehler)}</p>`:'';
-const oName=id=>objekte().get(id)?.name||[...M.wartungen.values()].find(w=>w.objekt_id===id)?.data.anlage.name||'Unbekannte Anlage';
+// Die Wartungen haben ihre eigene Liste: Name, PLZ und Hausverwaltung stehen im Protokoll selbst (data.anlage).
+// Nur Protokolle aus der ersten Version (ohne data.anlage) holen den Namen noch aus der Anlagen-Doku.
+const vorl=id=>{const v=M.vorlagen.get(id);return v&&!v.data.geloescht?v:undefined};
+const anl=id=>{const a=M.vorlagen.get(id)?.data.anlage||objekte().get(id)||[...M.wartungen.values()].find(w=>w.objekt_id===id)?.data.anlage||[...M.vorschlaege.values()].find(p=>p.objekt_id===id)?.data.anlage||{};return{name:a.name||'',plz:a.plz||'',hv:a.hv||''}};
+const oName=id=>anl(id).name||'Ohne Adresse';
+const alleVorl=()=>[...M.vorlagen.values()].filter(v=>!v.data.geloescht).sort((a,b)=>oName(a.id).localeCompare(oName(b.id),'de',{numeric:true}));
+const geloeschte=()=>[...M.vorlagen.values()].filter(v=>v.data.geloescht);
 const opsVon=id=>M.ops.filter(o=>o.id===id);
 // Mitgelieferte Firmenprotokolle, die noch keiner Anlage zugeordnet sind (oder dort noch in der alten Form stehen)
-const offeneVorlagen=()=>(window.WART_VORLAGEN||[]).map(v=>{const o=[...objekte().values()].find(o=>v.muster.test(o.name||'')),t=o&&M.vorlagen.get(o.id);return{v,o,t}}).filter(x=>!x.t?.data.std);
+const offeneVorlagen=()=>(window.WART_VORLAGEN||[]).map(v=>{const P=[...M.vorlagen.values()].filter(t=>v.muster.test(anl(t.id).name));return{v,t:P.find(t=>!t.data.geloescht)||P[0]}}).filter(x=>!x.t||x.t.data.geloescht||!x.t.data.std);
 function mailStatus(w){
  const o=opsVon(w.id).find(o=>o.t==='mail');
  if(o)return o.err?{t:'Nicht gesendet: '+o.err,k:'no'}:{t:navigator.onLine?'Wird gesendet…':'Wird gesendet, sobald wieder Netz da ist',k:'no'};
@@ -140,36 +153,38 @@ function mailStatus(w){
 const S_={
  liste(){
   const j=new Date().getFullYear(),q=suche.toLowerCase();
-  const L=[...objekte().values()].filter(o=>!q||[o.name,o.plz,o.hv].join(' ').toLowerCase().includes(q)).sort((a,b)=>(a.name||'~').localeCompare(b.name||'~','de',{numeric:true}));
+  const L=alleVorl().map(v=>({id:v.id,...anl(v.id)})).filter(o=>!q||[o.name,o.plz,o.hv].join(' ').toLowerCase().includes(q)),weg=geloeschte();
   const n=offene().length;
   return zurueck('','Startseite')+`<h2 class="wh">Wartungen</h2>${hinweis()}
   ${n&&admin?`<a class="it wneu" href="#wq"><h3>${n} ${n>1?'Änderungen':'Änderung'} zu bestätigen</h3><div class="m">Vorschläge der Mitarbeiter zu den Protokollen</div></a>`:''}
   ${admin&&offeneVorlagen().length?`<div class="it wneu"><h3>${offeneVorlagen().length} Firmenprotokolle bereit</h3><div class="m">${esc(offeneVorlagen().map(x=>x.v.name).join(', '))}</div><div class="wakt"><button class="btn" data-w="alle">Alle übernehmen</button></div></div>`:''}
-  <div class="bar"><input id="wsuche" type="search" placeholder="Adresse, PLZ, Hausverwaltung suchen" aria-label="Suchen" value="${esc(suche)}"></div>
-  <div class="wl" id="wliste">${L.map(o=>{const v=M.vorlagen.get(o.id),w=fertige(o.id)[0],e=entwurf(o.id),da=w&&(w.data.datum||'').startsWith(j);
-   return `<a class="it" href="#w-${esc(o.id)}"><h3>${esc(o.name||'Ohne Adresse')}</h3><div class="m">${esc([o.plz&&'PLZ '+o.plz,w?'zuletzt '+de(w.data.datum)+(w.data.monteur?' · '+w.data.monteur:''):v?'noch keine Wartung':''].filter(Boolean).join(' · '))}</div>
-   <div class="wb">${e?'<span class="b1">in Arbeit</span>':''}${!v?'<span>noch kein Protokoll</span>':da?`<span>${j} erledigt</span>`:`<span class="b2">${j} offen</span>`}</div></a>`}).join('')||`<p class="hint">${q?'Keine Anlage passt zur Suche.':'Lege zuerst unter „Anlagen“ eine Anlage an.'}</p>`}</div>
-  ${admin?'<div class="backup"><p>Fertige Protokolle der Firma aus einer Datei laden (firmenprotokolle.json).</p><label class="btn alt" style="display:inline-grid;place-content:center;position:relative">Protokolle laden<input type="file" id="wdatei" accept="application/json,.json"></label></div>':''}`;
+  <div class="bar"><input id="wsuche" type="search" placeholder="Adresse, PLZ, Hausverwaltung suchen" aria-label="Suchen" value="${esc(suche)}">${admin?'<button class="btn" data-w="anlneu">+ Neue Anlage</button>':''}</div>
+  <div class="wl" id="wliste">${L.map(o=>{const w=fertige(o.id)[0],e=entwurf(o.id),da=w&&(w.data.datum||'').startsWith(j);
+   return `<a class="it" href="#w-${esc(o.id)}"><h3>${esc(o.name||'Ohne Adresse')}</h3><div class="m">${esc([o.plz&&'PLZ '+o.plz,w?'zuletzt '+de(w.data.datum)+(w.data.monteur?' · '+w.data.monteur:''):'noch keine Wartung'].filter(Boolean).join(' · '))}</div>
+   <div class="wb">${e?'<span class="b1">in Arbeit</span>':''}${da?`<span>${j} erledigt</span>`:`<span class="b2">${j} offen</span>`}</div></a>`}).join('')||`<p class="hint">${q?'Keine Anlage passt zur Suche.':admin?'Noch keine Wartungsanlagen. Lade die Firmenprotokolle oder lege eine neue Anlage an.':'Noch keine Wartungsanlagen.'}</p>`}</div>
+  ${admin?'<div class="backup"><p>Fertige Protokolle der Firma aus einer Datei laden (firmenprotokolle.json).</p><label class="btn alt" style="display:inline-grid;place-content:center;position:relative">Protokolle laden<input type="file" id="wdatei" accept="application/json,.json"></label></div>':''}
+  ${admin&&weg.length?`<details class="wweg"><summary>Gelöschte Anlagen (${weg.length})</summary>${weg.map(v=>`<div class="wz">${esc(oName(v.id))} <button class="lnk" data-w="zurueck" data-i="${esc(v.id)}">Wiederherstellen</button></div>`).join('')}</details>`:''}`;
  },
  anlage(){
-  const o=objekte().get(arg),v=M.vorlagen.get(arg),e=entwurf(arg),W=fertige(arg),pr=[...M.vorschlaege.values()].filter(p=>p.objekt_id===arg&&(p.status==='offen'||(p.status==='abgelehnt'&&p.von===who(mail())))).sort((a,b)=>a.erstellt<b.erstellt?1:-1);
+  if(M.vorlagen.get(arg)?.data.geloescht)return zurueck('wartungen','Alle Wartungen')+'<p>Diese Anlage wurde gelöscht.</p>';
+  const o=anl(arg),v=vorl(arg),e=entwurf(arg),W=fertige(arg),pr=[...M.vorschlaege.values()].filter(p=>p.objekt_id===arg&&(p.status==='offen'||(p.status==='abgelehnt'&&p.von===who(mail())))).sort((a,b)=>a.erstellt<b.erstellt?1:-1);
+  if(!v&&!admin&&!pr.length)return zurueck('wartungen','Alle Wartungen')+'<p>Diese Anlage gibt es nicht (mehr).</p>'; // neue Anlagen legt nur die Administration an
   let k;
   if(v)k=`<div class="wakt"><button class="btn" data-w="start">${e?'Wartung fortsetzen':'Wartung starten'}</button><a class="btn alt" href="#we-${esc(arg)}">Protokoll ändern</a><button class="btn alt" data-w="leer">Leeres PDF</button></div>
    <p class="hint">${esc(allePos(v.data).length)} Positionen${v.data.blaetter.length>1?' auf '+v.data.blaetter.length+' Blättern':''}. Stand ${zeit(v.geaendert)}, bestätigt von ${esc(v.von)}.</p>`;
   else{
-   const m=(window.WART_VORLAGEN||[]).findIndex(x=>x.muster.test(o?.name||'')),and=[...M.vorlagen.values()].sort((a,b)=>oName(a.id).localeCompare(oName(b.id),'de'));
-   k=`<section class="sec"><h2>Noch kein Protokoll</h2><p class="hint">Womit soll das Protokoll für diese Anlage beginnen? Danach passt du es an${admin?' und speicherst es':' und schickst es zur Bestätigung'}.</p><div class="wwahl">
-   ${m>=0?`<button class="btn" data-w="neu" data-q="m${m}">Firmenprotokoll für diese Anlage</button>`:''}
+   const and=alleVorl();
+   k=!admin||pr.some(p=>p.status==='offen')?'<p class="hint">Das Protokoll gilt, sobald die Administration es bestätigt hat.</p>':`<section class="sec"><h2>Womit beginnen?</h2><p class="hint">Danach trägst du die Adresse ein, passt das Protokoll an${admin?' und speicherst es':' und schickst es zur Bestätigung'}.</p><div class="wwahl">
    ${and.map(a=>`<button class="btn alt" data-w="neu" data-q="v${esc(a.id)}">Kopie von ${esc(oName(a.id))}</button>`).join('')}
    <button class="btn alt" data-w="neu" data-q="leer">Leeres Protokoll</button></div></section>`}
-  return zurueck('wartungen','Alle Wartungen')+`<h2 class="wh">${esc(oName(arg))}</h2>${hinweis()}${k}
+  return zurueck('wartungen','Alle Wartungen')+`<h2 class="wh">${v||pr.length?esc(oName(arg)):'Neue Anlage'}</h2>${v&&(o.plz||o.hv)?`<p class="wst">${esc([o.plz&&'PLZ '+o.plz,o.hv&&'Hausverwaltung: '+o.hv].filter(Boolean).join(' · '))}</p>`:''}${hinweis()}${k}
   ${pr.length?`<section class="sec"><h2>Änderungen am Protokoll</h2>${pr.map(p=>`<a class="wz" href="#wd-${esc(p.id)}"><b>${esc(p.von)}</b>, ${zeit(p.erstellt)}<span class="${p.status==='offen'?'b2':''}">${p.status==='offen'?'wartet auf Bestätigung':'abgelehnt'}</span>${p.grund?`<small>${esc(p.grund)}</small>`:''}</a>`).join('')}</section>`:''}
-  ${W.length?`<section class="sec"><h2>Frühere Wartungen</h2>${W.map(w=>{const m=mailStatus(w);return `<a class="wz" href="#wv-${esc(w.id)}"><b>${de(w.data.datum)}</b> ${esc(w.data.monteur)}${w.data.korrektur?' · Korrektur':''}<small>${esc(m.t)}</small></a>`}).join('')}</section>`:''}`;
+  ${W.length?`<section class="sec"><h2>Frühere Wartungen</h2>${W.map(w=>{const m=mailStatus(w);return `<a class="wz" href="#wv-${esc(w.id)}"><b>${de(w.data.datum)}</b> ${esc(w.data.monteur)}${w.data.korrektur?' · Korrektur':''}<small>${esc(m.t)}</small></a>`}).join('')}</section>`:''}
+  ${v&&admin?'<button class="del" data-w="anlweg">Anlage aus den Wartungen löschen</button>':''}`;
  },
  form(){
   const v=f.v,B=v.blaetter;tab=Math.min(tab,B.length-1);const b=B[tab],e=f.e,nr=nummern(v);
-  const o=objekte().get(e.oid);
-  return zurueck('w-'+e.oid,o?.name||'Anlage')+`<h2 class="wh">${esc(o?.name||'Wartung')}</h2>
+  return zurueck('w-'+e.oid,oName(e.oid))+`<h2 class="wh">${esc(oName(e.oid))}</h2>
   <div class="grid"><label class="f">Datum<input type="date" data-e="datum" value="${esc(e.datum)}"></label><label class="f">Monteur<input data-e="monteur" value="${esc(e.monteur)}" autocomplete="off"></label></div>
   <div class="fl"><div class="chips">${Object.entries(ART).map(([k,t])=>`<button class="chip" data-w="art" data-k="${k}" aria-pressed="${e.art.includes(k)}">${t}</button>`).join('')}</div></div>
   ${B.length>1?`<div class="tabs" role="tablist" aria-label="Blätter">${B.map((x,i)=>`<button role="tab" data-w="tab" data-i="${i}" aria-selected="${i===tab}">${esc(x.titel)}<small id="wz${i}">${stand(x)}</small></button>`).join('')}</div>`:''}
@@ -190,14 +205,15 @@ const S_={
   const w=M.wartungen.get(arg);if(!w)return zurueck('wartungen','Alle Wartungen')+'<p>Diese Wartung gibt es nicht (mehr).</p>';
   const d=w.data,m=mailStatus(w),nr=nummern(d.vorlage);
   return zurueck('w-'+w.objekt_id,d.anlage.name)+`<h2 class="wh">${esc(d.anlage.name)}</h2><p class="wst"><b>${de(d.datum)}</b> · ${esc(d.monteur||'ohne Monteur')}${d.art?.length?' · '+d.art.map(k=>ART[k]).join(', '):''}<br>${esc(m.t)}</p>
-  <div class="wakt"><button class="btn" data-w="pdfw">PDF öffnen</button>${m.k==='ok'||w.data.papier||opsVon(w.id).some(o=>o.t==='mail')?'':'<button class="btn alt" data-w="nochmal">An Firma senden</button>'}${w.gemailt&&!opsVon(w.id).some(o=>o.t==='mail')?'<button class="btn alt" data-w="nochmal">Erneut senden</button>':''}${M.vorlagen.has(w.objekt_id)?'<button class="btn alt" data-w="korr">Korrigieren</button>':''}</div>
+  <div class="wakt"><button class="btn" data-w="pdfw">PDF öffnen</button>${m.k==='ok'||w.data.papier||opsVon(w.id).some(o=>o.t==='mail')?'':'<button class="btn alt" data-w="nochmal">An Firma senden</button>'}${w.gemailt&&!opsVon(w.id).some(o=>o.t==='mail')?'<button class="btn alt" data-w="nochmal">Erneut senden</button>':''}${vorl(w.objekt_id)?'<button class="btn alt" data-w="korr">Korrigieren</button>':''}</div>
   ${d.vorlage.blaetter.map(b=>{const z=b.gruppen.flatMap(g=>g.pos.map(p=>{const x=d.p[p.id];return x&&(x.o?.length||x.w||x.n)?`<li><i>${nr.get(p.id)}</i><span>${esc(p.text)}</span><b>${esc([...(x.o||[]).map(k=>LEG[k]),x.w&&x.w+' '+p.einheit].filter(Boolean).join(', '))}</b>${x.n?`<small>${esc(x.n)}</small>`:''}</li>`:''})).join('');
    return z||d.bl?.[b.id]?`<section class="sec"><h2>${esc(b.titel)}</h2><ol class="wl2">${z}</ol>${d.bl?.[b.id]?`<p>${esc(d.bl[b.id])}</p>`:''}</section>`:''}).join('')||'<p class="hint">Bei dieser Wartung ist nichts angekreuzt.</p>'}
   ${admin?'<button class="del" data-w="loesch">Wartung löschen</button>':''}`;
  },
  edit(){
   const d=ed.d,B=d.blaetter;tab=Math.max(0,Math.min(tab,B.length-1));const b=B[tab];
-  return zurueck('w-'+ed.oid,oName(ed.oid))+`<h2 class="wh">Protokoll ändern</h2><p class="wst">${admin?'Deine Änderungen gelten sofort nach dem Speichern.':'Deine Änderungen gelten erst, wenn die Administration sie bestätigt hat.'}</p>
+  return zurueck(ed.basis?'w-'+ed.oid:'wartungen',ed.basis?oName(ed.oid):'Alle Wartungen')+`<h2 class="wh">${ed.basis?'Protokoll ändern':'Neues Protokoll'}</h2><p class="wst">${admin?'Deine Änderungen gelten sofort nach dem Speichern.':'Deine Änderungen gelten erst, wenn die Administration sie bestätigt hat.'}</p>
+  <div class="grid"><label class="f">Adresse<input id="wadr" data-d="anlage.name" value="${esc(d.anlage.name)}" placeholder="z. B. Floragasse 3"></label><label class="f">PLZ<input data-d="anlage.plz" value="${esc(d.anlage.plz)}" inputmode="numeric" maxlength="5"></label><label class="f">Hausverwaltung<input data-d="anlage.hv" value="${esc(d.anlage.hv)}"></label></div>
   <div class="tabs" role="tablist" aria-label="Blätter">${B.map((x,i)=>`<button role="tab" data-w="tab" data-i="${i}" aria-selected="${i===tab}">${esc(x.titel||'Blatt')}</button>`).join('')}<button class="addst" data-w="blneu">+ Blatt</button></div>
   ${b?`<section class="sec"><div class="grid"><label class="f">Blatt<input data-d="b.titel" value="${esc(b.titel)}"></label><label class="f">Untertitel, z. B. Kesseltyp<input data-d="b.unter" value="${esc(b.unter)}"></label></div>
   ${b.gruppen.map((g,gi)=>`<div class="wgr"><label class="f">Gruppe<input data-d="g.titel" data-g="${gi}" value="${esc(g.titel)}"></label>
@@ -245,11 +261,11 @@ async function route(){
  const m=h.match(/^#w([a-z]?)-([a-z0-9]+)$/);arg=m?m[2]:'';const vor=sicht+arg;
  sicht=h==='#wq'?'offen':!m?'liste':({'':'anlage',f:'form',v:'fertig',e:'edit',d:'vorschlag'})[m[1]]||'liste';
  if(sicht==='offen'&&!admin)sicht='liste';
- if(sicht==='form'){const e=M.entwuerfe.get(arg),v=e&&M.vorlagen.get(e.oid);if(!e||!v||e.owner!==mail()){location.replace('#wartungen');return}f={e,v:v.data,version:v.version};tab=0;jspdf().catch(()=>{})}
+ if(sicht==='form'){const e=M.entwuerfe.get(arg),v=e&&vorl(e.oid);if(!e||!v||e.owner!==mail()){location.replace('#wartungen');return}f={e,v:v.data,version:v.version};tab=0;jspdf().catch(()=>{})}
  if(sicht==='edit'){
-  const g=await kv('edit:'+mail()+':'+arg),v=M.vorlagen.get(arg);if(n!==lauf)return;
-  if(!g&&!v){location.replace('#w-'+arg);return}
-  ed=g||{oid:arg,basis:v.data,version:v.version,d:klon(v.data),kommentar:''};ed.owner=mail();tab=0}
+  const g=await kv('edit:'+mail()+':'+arg),v=vorl(arg);if(n!==lauf)return;
+  if(!v&&(!g||!admin)){location.replace('#w-'+arg);return}
+  ed=g||{oid:arg,basis:v.data,version:v.version,d:klon(v.data),kommentar:''};ed.owner=mail();for(const x of [ed.basis,ed.d])if(x&&!x.anlage)x.anlage=anl(arg);tab=0}
  zeichnen(true);
 }
 function sperren(){lauf++;sichern();R.innerHTML='';sicht='';f=ed=null;geladen='';admin=false;$('wcnt').hidden=true;LAGER.forEach(n=>M[n]=new Map());M.ops=[]}
@@ -276,7 +292,7 @@ R.addEventListener('input',e=>{const t=e.target,q=t.dataset;
  else if(sicht==='edit'){
   if(q.k){ed.kommentar=t.value;merken();return}if(!q.d)return;
   const z=t.closest('.wpe'),b=ed.d.blaetter[tab],[a,k]=q.d.split('.');
-  const o=a==='b'?b:a==='g'?b.gruppen[q.g]:a==='p'?b.gruppen[z.dataset.g].pos[z.dataset.i]:ed.d;
+  const o=a==='anlage'?ed.d.anlage:a==='b'?b:a==='g'?b.gruppen[q.g]:a==='p'?b.gruppen[z.dataset.g].pos[z.dataset.i]:ed.d;
   o[k||a]=t.type==='checkbox'?t.checked:t.value;merken();diffZeigen();
   if(t.type==='checkbox')zeichnen()}
 });
@@ -293,9 +309,12 @@ const A={
  async start(){let e=entwurf(arg);if(!e){e={id:nid(),oid:arg,owner:mail(),datum:heute(),monteur:await kv('monteur:'+mail())||who(mail()),art:['W'],p:{},bl:{},sig:''};M.entwuerfe.set(e.id,e);await tx(['entwuerfe'],'readwrite',s=>{s('entwuerfe').put(e)})}location.hash='wf-'+e.id},
  async neu(b){const q=b.dataset.q;let d;
   if(q==='leer')d={std:1,titel:'Wartungs- und Inspektionsprotokoll',zusatz:'',blaetter:[{id:'n'+nid(),titel:'Kessel',unter:'',gruppen:[{id:'n'+nid(),titel:'Kessel',pos:[neuPos()]}]}]};
-  else d=klon(q[0]==='m'?window.WART_VORLAGEN[q.slice(1)].daten:M.vorlagen.get(q.slice(1)).data);
-  const m=q[0]==='m'?window.WART_VORLAGEN[q.slice(1)]:null,passt=m?.muster.test(objekte().get(arg)?.name||'');
-  await setKv('edit:'+mail()+':'+arg,{oid:arg,basis:null,version:0,d,kommentar:'',frueher:passt&&m.frueher?+q.slice(1):null});location.hash='we-'+arg},
+  else d=klon(M.vorlagen.get(q.slice(1)).data);
+  d.anlage={name:'',plz:'',hv:''};
+  await setKv('edit:'+mail()+':'+arg,{oid:arg,basis:null,version:0,d,kommentar:''});location.hash='we-'+arg},
+ anlneu(){location.hash='w-'+nid()},
+ anlweg(){const id=arg,v=vorl(id);ask('Anlage löschen?',`„${oName(id)}“ verschwindet mit Protokoll und früheren Wartungen aus der Wartungsliste aller Geräte. Die Administration kann sie wiederherstellen. In der Anlagen-Doku ändert sich nichts.`,()=>online(async()=>{await vorlageSpeichern(id,{...v.data,anlage:anl(id),geloescht:true},v.version);await laden();location.hash='wartungen';toast('Anlage gelöscht');window.APP.sync()}),'Löschen')},
+ zurueck(b){const id=b.dataset.i,v=M.vorlagen.get(id);return online(async()=>{const {geloescht,...d}=v.data;await vorlageSpeichern(id,d,v.version);await laden();zeichnen();toast('Wiederhergestellt');window.APP.sync()})},
  tab(b){tab=+b.dataset.i;zeichnen();const t=R.querySelector('.tabs');if(t)scrollTo(0,t.getBoundingClientRect().top+scrollY-90)},
  art(b){um(f.e.art,b);merken()},
  opt(b){const p=b.closest('[data-p]').dataset.p,x=f.e.p[p]||={},o=x.o||(x.o=[]),k=b.dataset.k,i=o.indexOf(k);
@@ -305,10 +324,10 @@ const A={
  bem(b){const p=b.closest('[data-p]').dataset.p;(f.e.p[p]||={}).n='';zeichnen();R.querySelector(`[data-p="${CSS.escape(p)}"] textarea`)?.focus();merken()},
  sigweg(b){f.e[b.dataset.k]='';merken();unterschrift()},
  nanw(){f.e.nanw=!f.e.nanw;if(f.e.nanw)f.e.sig2='';merken();zeichnen()},
- leer(){const o=objekte().get(arg)||{};zeigePdf({id:'leer',objekt_id:arg,data:{leer:true,datum:'',monteur:'',art:[],p:{},bl:{},anlage:{name:o.name||'',plz:o.plz||'',hv:o.hv||''},vorlage:M.vorlagen.get(arg).data}})},
- alle(){const L=offeneVorlagen(),neu=L.filter(x=>!x.o),um=L.filter(x=>x.t);
-  ask('Firmenprotokolle übernehmen?',`${L.length} Protokolle werden für alle gespeichert.`+(neu.length?` Neu angelegt ${neu.length>1?'werden die Anlagen':'wird die Anlage'}: ${neu.map(x=>x.v.name).join(', ')}.`:'')+(um.length?` Auf die einheitliche Form umgestellt: ${um.map(x=>x.v.name).join(', ')}. Eigene Änderungen an diesen Protokollen gehen dabei verloren.`:''),()=>online(async()=>{
-   for(const {v,o,t} of L){const x=o||await window.APP.neueAnlage({name:v.name,plz:v.plz,hv:v.hv});await vorlageSpeichern(x,v.daten,t?.version||0,v)}
+ leer(){zeigePdf({id:'leer',objekt_id:arg,data:{leer:true,datum:'',monteur:'',art:[],p:{},bl:{},anlage:anl(arg),vorlage:M.vorlagen.get(arg).data}})},
+ alle(){const L=offeneVorlagen(),um=L.filter(x=>x.t&&!x.t.data.geloescht);
+  ask('Firmenprotokolle übernehmen?',`Diese ${L.length} Anlagen kommen in die Wartungsliste: ${L.map(x=>x.v.name).join(', ')}. Die Anlagen-Doku bleibt unverändert.`+(um.length?` Auf die einheitliche Form umgestellt: ${um.map(x=>x.v.name).join(', ')}. Eigene Änderungen an diesen Protokollen gehen dabei verloren.`:''),()=>online(async()=>{
+   for(const {v,t} of L)await vorlageSpeichern(t?.id||nid(),{...v.daten,anlage:{name:v.name,plz:v.plz,hv:v.hv}},t?.version||0,v);
    await laden();zeichnen();toast(L.length+' Protokolle übernommen');window.APP.sync()}),'Übernehmen')},
  weg(){ask('Wartung verwerfen?','Alles, was du bei dieser angefangenen Wartung eingetragen hast, wird gelöscht.',async()=>{const o=f.e.oid;schmutzig=false;clearTimeout(sT);await tx(['entwuerfe'],'readwrite',s=>{s('entwuerfe').delete(f.e.id)});M.entwuerfe.delete(f.e.id);location.hash='w-'+o},'Verwerfen')},
  pdfe(){zeigePdf(abschluss())},
@@ -338,13 +357,14 @@ const A={
  ezur(){ask('Änderungen verwerfen?','Das gültige Protokoll bleibt, wie es ist.',async()=>{schmutzig=false;clearTimeout(sT);const o=ed.oid;await setKv('edit:'+mail()+':'+o,null);location.hash='w-'+o},'Verwerfen')},
  async esp(){
   const d=ed.d,oid=ed.oid;
+  if(!d.anlage.name.trim()){toast('Bitte zuerst die Adresse eintragen');$('wadr')?.focus();return}
   if(!allePos(d).length||allePos(d).some(p=>!p.text.trim()||!(p.opt.length||p.wert))){toast('Jede Position braucht einen Text und mindestens einen Buchstaben oder Messwert');return}
   if(ed.basis&&!unterschiede(ed.basis,d).length){toast('Du hast noch nichts geändert');return}
   const fertig=async t=>{schmutzig=false;clearTimeout(sT);await setKv('edit:'+mail()+':'+oid,null);await laden();location.hash='w-'+oid;toast(t);window.APP.sync()};
   if(admin)return online(async()=>{
    const akt=M.vorlagen.get(oid);let data=d,v=ed.version;
    if(akt&&akt.version!==v){data=misch(ed.basis||{blaetter:[]},d,akt.data);v=akt.version}
-   await vorlageSpeichern({id:oid,...objekte().get(oid)},data,v,ed.frueher!=null?window.WART_VORLAGEN[ed.frueher]:null);
+   await vorlageSpeichern(oid,data,v);
    await fertig('Protokoll gespeichert')});
   const p={id:nid(),objekt_id:oid,basis:ed.basis,data:d,kommentar:ed.kommentar.trim(),status:'offen',von:who(mail()),erstellt:new Date().toISOString(),grund:''};
   await tx(['vorschlaege','outbox'],'readwrite',s=>{s('vorschlaege').put(p);einreihen(s,{t:'vorschlag',id:p.id,oid,basis:p.basis,data:d,kommentar:p.kommentar})});
@@ -353,11 +373,11 @@ const A={
  nein(){const p=M.vorschlaege.get(arg),g=$('wgrund').value.trim();online(async()=>{await rpc('wartung_entscheiden',{p_id:p.id,p_ok:false,p_data:null,p_version:0,p_grund:g});await erledigt('Abgelehnt. Das Protokoll bleibt, wie es war')})}
 };
 // Speichert ein Protokoll als Administration, bei Firmenprotokollen samt den alten Eintragungen vom Papier
-async function vorlageSpeichern(o,data,version,firma){
- const nv=await rpc('wartung_vorlage_speichern',{p_id:o.id,p_data:data,p_version:version}),jetzt=new Date().toISOString();
- await tx(['vorlagen','wartungen','outbox'],'readwrite',s=>{s('vorlagen').put({id:o.id,data,version:nv,von:who(mail()),geaendert:jetzt});
-  (firma?.frueher||[]).forEach(a=>{const id='alt'+o.id+a.datum.replace(/-/g,'');if(M.wartungen.has(id))return;
-   const w={id,objekt_id:o.id,von:who(mail()),erstellt:jetzt,data:{art:[],...a,papier:true,anlage:{name:o.name||'',plz:o.plz||'',hv:o.hv||''},vorlage:firma.daten}};s('wartungen').put(w);einreihen(s,{t:'fertig',id,oid:o.id,data:w.data})})});
+async function vorlageSpeichern(id,data,version,firma){
+ const nv=await rpc('wartung_vorlage_speichern',{p_id:id,p_data:data,p_version:version}),jetzt=new Date().toISOString();
+ await tx(['vorlagen','wartungen','outbox'],'readwrite',s=>{s('vorlagen').put({id,data,version:nv,von:who(mail()),geaendert:jetzt});
+  (firma?.frueher||[]).forEach(a=>{const wid='alt'+id+a.datum.replace(/-/g,'');if(M.wartungen.has(wid))return;
+   const w={id:wid,objekt_id:id,von:who(mail()),erstellt:jetzt,data:{art:[],...a,papier:true,anlage:data.anlage,vorlage:firma.daten}};s('wartungen').put(w);einreihen(s,{t:'fertig',id:wid,oid:id,data:w.data})})});
 }
 const erledigt=async t=>{if(laeuft)await laeuft;await sync();location.hash=offene().length?'wq':'wartungen';toast(t)};
 const um=(l,b)=>{const i=l.indexOf(b.dataset.k);i<0?l.push(b.dataset.k):l.splice(i,1);b.setAttribute('aria-pressed',i<0)};
@@ -383,8 +403,8 @@ function feld(id,key){
 }
 
 /* ---- PDF ---- */
-const abschluss=()=>{const e=f.e,o=objekte().get(e.oid)||{};return{id:e.id,objekt_id:e.oid,von:who(mail()),erstellt:new Date().toISOString(),
- data:klon({datum:e.datum,monteur:e.monteur.trim(),art:e.art,p:e.p,bl:e.bl,sig:e.sig,sig2:e.sig2,nanw:e.nanw,korrektur:e.korrektur,anlage:{name:o.name||'',plz:o.plz||'',hv:o.hv||''},vorlage:f.v,version:f.version})}};
+const abschluss=()=>{const e=f.e;return{id:e.id,objekt_id:e.oid,von:who(mail()),erstellt:new Date().toISOString(),
+ data:klon({datum:e.datum,monteur:e.monteur.trim(),art:e.art,p:e.p,bl:e.bl,sig:e.sig,sig2:e.sig2,nanw:e.nanw,korrektur:e.korrektur,anlage:anl(e.oid),vorlage:f.v,version:f.version})}};
 const dateiname=w=>'Wartung_'+(w.data.anlage.name.replace(/[äöüÄÖÜß]/g,c=>({ä:'ae',ö:'oe',ü:'ue',Ä:'Ae',Ö:'Oe',Ü:'Ue',ß:'ss'})[c]).replace(/[^A-Za-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,50)||'Anlage')+'_'+(w.data.leer?'leer':w.data.datum||heute())+(w.data.korrektur?'_Korrektur':'')+'.pdf';
 let jsP=null;
 const jspdf=()=>window.jspdf?Promise.resolve():jsP||(jsP=new Promise((ok,no)=>{const s=document.createElement('script');s.src='jspdf.umd.min.js';s.onload=ok;s.onerror=()=>{jsP=null;no(Error('Die PDF-Funktion konnte nicht geladen werden'))};document.head.append(s)}));

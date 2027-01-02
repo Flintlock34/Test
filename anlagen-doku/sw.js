@@ -1,5 +1,5 @@
 // Bei jedem Update erhöhen, gleiche Nummer wie ?v= in index.html
-const VERSION = '11';
+const VERSION = '13';
 const CACHE = 'anlagen-doku-v' + VERSION;
 const SHELL = [
   './',

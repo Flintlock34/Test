@@ -628,8 +628,7 @@ addEventListener('appinstalled',()=>{instEv=null;$('inst').hidden=true});
 $('inst').onclick=async()=>{if(!instEv)return;instEv.prompt();await instEv.userChoice;instEv=null;$('inst').hidden=true};
 
 /* ---- Schnittstelle für wartungen.js ---- */
-window.APP={S,api,esc,nid,who,toast,ask,unlocked,docs:()=>docs,sync:()=>Sync.now(),
- neueAnlage:async a=>{const id=nid(),o={...a,id,c:Date.now(),u:Date.now()};await db.doc('objekte/'+id).set(o);docs.set(id,o);return o}};
+window.APP={S,api,esc,nid,who,toast,ask,unlocked,docs:()=>docs,sync:()=>Sync.now()};
 const wartungen=new Promise(ok=>{const s=document.createElement('script');s.src='wartungen.js?v='+(window.APP_VERSION||'');s.onload=ok;s.onerror=()=>{console.warn('wartungen.js fehlt');ok()};document.head.append(s)});
 
 /* ---- Start ---- */

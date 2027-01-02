@@ -101,7 +101,7 @@ header p span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellips
 #list{display:grid;gap:10px}
 .it{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;padding:14px 16px;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);text-decoration:none;color:inherit;align-items:center;transition:border-color .15s}
 .it:hover{border-color:var(--acc)}
-.it h3{font-size:23px}
+.it h3{font-size:23px;overflow-wrap:anywhere}
 .it .m{color:var(--mute);font-size:13px;grid-column:1}
 .empty{padding:40px 0;display:grid;gap:14px;justify-items:start}
 .empty h2{font-size:32px}
@@ -192,6 +192,7 @@ textarea{resize:vertical;min-height:84px}
 .wgo{position:sticky;bottom:0;z-index:5;display:flex;gap:10px;margin-top:18px;padding:12px 0 calc(12px + env(safe-area-inset-bottom));background:var(--bg)}
 .wgo .btn{flex:1}
 .wl2{list-style:none;margin:10px 0 0;padding:0}.wl2 li{display:flex;flex-wrap:wrap;gap:4px 10px;padding:7px 0;border-top:1px solid var(--line);font-size:15px}.wl2 span{flex:1 1 160px}.wl2 b{font-weight:600;margin-left:32px}.wl2 small{flex-basis:100%;padding-left:32px;color:var(--mute)}
+.wweg{margin-top:18px;color:var(--mute);font-size:14px}.wweg summary{min-height:44px;cursor:pointer}
 .wgr{margin-top:18px;padding-top:14px;border-top:2px solid var(--line)}
 .wpe{display:grid;gap:10px;margin-top:12px;padding:12px;border-radius:12px;background:var(--card)}
 .wpe .chip{min-width:44px;padding:8px}
@@ -277,10 +278,10 @@ dialog::backdrop{background:rgb(0 0 0/.75)}
 <div id="toast" role="status"></div>
 
 <!-- Bei jedem Update die Nummer hier und in sw.js (VERSION) erhöhen -->
-<script>window.APP_VERSION='11'</script>
-<script src="config.js?v=11"></script>
-<script src="wartungen-logo.js?v=11"></script>
-<script src="app.js?v=11"></script>
+<script>window.APP_VERSION='13'</script>
+<script src="config.js?v=13"></script>
+<script src="wartungen-logo.js?v=13"></script>
+<script src="app.js?v=13"></script>
 <script>
 /* Zurück-Knopf am Ende jeder Anlage (nach "Schlüssel").
    Er löst einfach den oberen Zurück-Knopf aus, damit app.js nicht geändert werden muss. */
